@@ -11,6 +11,7 @@
 #include "socle/mqtt.h"
 #include "socle/noyau.h"
 #include "socle/reseau.h"
+#include "socle/socle.h"
 #include "socle/textes.h"
 #include "socle/version.h"
 #include "socle/web.h"

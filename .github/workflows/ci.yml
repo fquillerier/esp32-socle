@@ -28,5 +28,11 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --upgrade platformio
+      - name: Assemblage de l'application de l'exemple
+        run: |
+          python3 outils/assembler.py --socle web --appareil examples/minimal/web/appareil.html --titre Exemple \
+            --entete examples/minimal/src/webui.h --html build/index.html
+          node -e "const s=require('fs').readFileSync('build/index.html','utf8');[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach((m,i)=>require('fs').writeFileSync('build/s'+i+'.js',m[1]))"
+          for f in build/s*.js; do node --check $f; done
       - name: Compilation de l'exemple pour ESP32
         run: cd examples/minimal && pio run -e esp32dev

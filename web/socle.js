@@ -1,0 +1,282 @@
+// Application commune des appareils (socle). L'appareil ajoute ses vues, son menu et son script ; il dispose de
+// SOCLE (navigation, API, état du module) et des petits outils ci-dessous.
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pad = (n, l) => String(n).padStart(l || 2, "0");
+const f1 = v => v == null ? "—" : (Math.round(v * 10) / 10).toFixed(1).replace(".", ",");
+const plural = (n, m) => n + " " + m + (n > 1 ? "s" : "");
+function dureeTxt(s) { s = Math.max(0, Math.round(s)); return s < 120 ? s + " s" : s < 7200 ? Math.round(s / 60) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " j"; }
+function heureTxt(e) { if (!e) return "—"; const d = new Date(e * 1000); return d.toLocaleDateString("fr-FR", {day: "numeric", month: "short"}) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("v"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("v"), 2400); }
+
+const SOCLE = {
+  demo: /[?&]demo\b/.test(location.search),
+  vue: "home", module: null, enLigne: false,
+  onglets: {home: "home", hist: "hist", plus: "plus"},
+  surVue: {},          // id de vue -> fonction appelée à l'ouverture
+  demoAppareil: null,  // (chemin, paramètres) -> réponse simulée de l'API de l'appareil
+  // Une vue de l'appareil : son onglet (home, hist ou plus) et ce qu'il faut faire à l'ouverture.
+  ajouterVue(id, onglet, ouverture) { this.onglets[id] = onglet; if (ouverture) this.surVue[id] = ouverture; },
+};
+
+// ---------- API
+async function api(chemin, opt) {
+  if (SOCLE.demo) return demoApi(chemin, opt);
+  const r = await fetch(chemin, Object.assign({cache: "no-store"}, opt || {}));
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+// POST d'une action : affiche l'erreur éventuelle, sinon `okMsg`. Renvoie vrai si accepté.
+async function post(chemin, params, okMsg) {
+  const q = params ? "?" + Object.entries(params).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&") : "";
+  try {
+    const r = await api(chemin + q, {method: "POST"});
+    if (r.ok === false) { toast(r.error || "refusé"); return false; }
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch (e) { toast("Module injoignable"); return false; }
+}
+
+// ---------- thème
+function appliquerTheme() {
+  let t = "auto"; try { t = localStorage.getItem("theme") || "auto"; } catch (e) {}
+  const sombre = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.classList.toggle("dark", sombre);
+  document.documentElement.dataset.theme = sombre ? "dark" : "light";
+  document.querySelectorAll("#theme button").forEach(b => b.classList.toggle("sel", b.dataset.t === t));
+  $("p-appli").textContent = t === "auto" ? "Automatique" : t === "dark" ? "Sombre" : "Clair";
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", appliquerTheme);
+$("theme").onclick = e => { const b = e.target.closest("button"); if (!b) return; try { localStorage.setItem("theme", b.dataset.t); } catch (x) {} appliquerTheme(); };
+
+// ---------- navigation
+Object.assign(SOCLE.onglets, {maj: "plus", reseau: "plus", wifi: "plus", ha: "plus", secu: "plus", appli: "plus", module: "plus", journal: "plus", dep: "plus"});
+function show(v) {
+  if (!$("v-" + v)) v = "home";
+  SOCLE.vue = v;
+  document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
+  document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("act", a.dataset.tab === (SOCLE.onglets[v] || "home")));
+  scrollTo(0, 0);
+  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, dep: depVerrou, module: () => afficherModule()}[v];
+  if (f) f(true);
+  if (SOCLE.surVue[v]) SOCLE.surVue[v]();
+}
+document.querySelectorAll(".tabs a").forEach(a => a.onclick = () => show(a.dataset.tab));
+document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) { e.preventDefault(); show(g.dataset.go); } });
+$("rfBtn").onclick = () => location.reload();
+
+// ---------- état du module (en-tête, menu Plus, État du module)
+async function chargerModule() {
+  try { SOCLE.module = await api("/api/module"); SOCLE.enLigne = true; } catch (e) { SOCLE.enLigne = false; }
+  afficherModule();
+}
+function afficherModule() {
+  const m = SOCLE.module;
+  $("dot").style.background = SOCLE.enLigne ? "var(--good,#1f8a4c)" : "var(--muted)";
+  $("conn").textContent = SOCLE.enLigne ? "En ligne" : "Hors ligne";
+  const d = new Date(); $("clk").textContent = SOCLE.enLigne ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "--:--";
+  if (!m) return;
+  $("title").textContent = m.titre; document.title = m.titre;
+  const u = m.maj || {}, nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
+  $("p-maj").innerHTML = nouv ? '<span class="w">' + esc(m.version) + " → " + esc(u.derniere) + "</span>" : esc(m.version);
+  $("p-dot").classList.toggle("hide", !nouv);
+  $("p-module").textContent = "en marche depuis " + dureeTxt(m.uptime);
+  $("p-reseau").textContent = m.wifi && m.wifi.ssid ? m.wifi.ssid : "non connecté";
+  $("p-ha").textContent = !m.mqtt || !m.mqtt.actif ? "Désactivé" : m.mqtt.connecte ? "Connecté" : "Non connecté";
+  $("p-secu").textContent = m.auth ? "Mot de passe défini" : "À définir";
+  $("se-st").textContent = m.auth ? "Défini" : "Aucun"; $("se-st").className = "cst" + (m.auth ? " ok" : "");
+  $("p-dep").textContent = depOuvert() ? "ouvert" : "🔒";
+  $("mo-ver").textContent = m.version + (m.variante === "leger" ? " (légère)" : "");
+  $("mo-up").textContent = dureeTxt(m.uptime);
+  $("mo-raison").textContent = m.raison || "—";
+  $("mo-n").textContent = m.demarrages;
+  const pct = m.tas_total ? Math.round(100 * (1 - m.tas / m.tas_total)) : 0;
+  $("mo-mem").style.width = pct + "%";
+  $("mo-memst").textContent = m.bloc < 45000 ? "juste" : "bonne";
+  $("mo-memtxt").textContent = Math.round(m.tas / 1024) + " Ko libres (minimum " + Math.round(m.tas_min / 1024) + " Ko), plus grand bloc " + Math.round(m.bloc / 1024) + " Ko";
+}
+$("mo-reboot").onclick = () => { if (confirm("Redémarrer le module ? Les réglages sont gardés.")) post("/api/redemarrer", null, "Redémarrage…"); };
+
+function cmpVersions(a, b) {
+  const x = String(a).replace(/^v/, "").split("."), y = String(b).replace(/^v/, "").split(".");
+  for (let i = 0; i < 4; i++) { const p = +(x[i] || 0), q = +(y[i] || 0); if (p !== q) return p < q ? -1 : 1; }
+  return 0;
+}
+
+// ---------- mise à jour
+let REL = null;
+function notesMd(t) {
+  return "<ul>" + esc(t || "").split(/\n/).reduce((a, l) => { if (/^\s*- /.test(l)) a.push(l.replace(/^\s*- /, "")); else if (a.length && l.trim() && !/^[#A-Z]/.test(l.trim())) a[a.length - 1] += " " + l.trim(); return a; }, [])
+    .map(l => "<li>" + l.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>") + "</li>").join("") + "</ul>";
+}
+async function chargerMaj(force) {
+  let u; try { u = await api("/api/maj"); } catch (e) { return; }
+  SOCLE.majEtat = u;
+  if (!REL || force) {
+    try {
+      const r = await fetch("https://api.github.com/repos/" + u.depot + "/releases?per_page=30");
+      if (r.ok) REL = (await r.json()).filter(x => /^v\d/.test(x.tag_name) && !x.draft && !x.prerelease);
+    } catch (e) { REL = REL || []; }
+  }
+  afficherMaj();
+  if (u.etat === "telechargement") setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), 1500);
+}
+function afficherMaj() {
+  const u = SOCLE.majEtat; if (!u) return;
+  const rels = REL || [], cur = u.version;
+  // La plus récente : celle de la liste GitHub (lue par le téléphone) ou celle vue par le module (son manifeste).
+  let derV = rels[0] ? rels[0].tag_name.slice(1) : "";
+  if (u.derniere && (!derV || cmpVersions(u.derniere, derV) > 0)) derV = u.derniere;
+  const nouv = derV && cmpVersions(derV, cur) > 0, enCours = u.etat === "telechargement" || u.etat === "fait";
+  const der = {tag_name: "v" + derV};
+  const c = $("u-card"); c.classList.toggle("wait", !REL && !u.verifieA && !enCours); c.classList.toggle("ok", !nouv && !enCours && (!!REL || !!u.verifieA)); c.classList.toggle("av", !!nouv);
+  const connu = !!REL || !!u.verifieA;
+  $("u-ic").textContent = enCours ? "↓" : nouv ? "↑" : connu ? "✓" : "…";
+  $("u-titre").textContent = enCours ? "Installation en cours…" : nouv ? "Nouvelle version disponible" : connu ? "Le module est à jour" : "Recherche d'une mise à jour…";
+  $("u-ver").textContent = nouv || enCours ? (der ? der.tag_name.slice(1) : cur) : cur;
+  $("u-txt").textContent = "Installée : " + cur + (u.variante === "leger" ? " (version légère)" : "");
+  const rel = rels.find(x => x.tag_name === "v" + (nouv ? der.tag_name.slice(1) : cur));
+  $("u-notes").classList.toggle("hide", !rel && !String(u.etat).startsWith("erreur"));
+  $("u-notes").innerHTML = String(u.etat).startsWith("erreur") ? '<span style="color:var(--hi)">' + esc(u.etat.slice(7)) + "</span>" : enCours ? "Ne coupez pas le courant : le module redémarre tout seul." : rel ? notesMd(rel.body) : "";
+  $("u-bar").classList.toggle("hide", !enCours); $("u-bari").style.width = Math.max(0, u.progression) + "%";
+  $("u-inst").classList.toggle("hide", !nouv || enCours); $("u-inst").textContent = nouv ? "Installer la version " + der.tag_name.slice(1) : "";
+  $("u-auto").checked = !!u.auto;
+  $("u-fichier").textContent = "…-" + u.variante + ".bin";
+  const sel = $("u-sel"), anciennes = rels.filter(x => x.tag_name !== "v" + cur && cmpVersions(x.tag_name, u.min) >= 0);
+  const cle = anciennes.map(x => x.tag_name).join();
+  if (sel._k !== cle) { sel._k = cle; sel.innerHTML = anciennes.map(x => '<option value="' + esc(x.tag_name) + '">' + esc(x.tag_name.slice(1)) + " · " + new Date(x.published_at).toLocaleDateString("fr-FR") + "</option>").join(""); }
+  $("u-anc").style.display = anciennes.length ? "" : "none";
+}
+// Le module lit lui-même le manifeste de la version choisie (adresse et empreinte SHA-256).
+async function installerRel(rel, force) {
+  if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Téléchargement depuis GitHub…")) chargerMaj(false);
+}
+$("u-inst").onclick = () => { const v = $("u-ver").textContent, r = {tag_name: "v" + v}; if (v && confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) installerRel(r, false); };
+$("u-verif").onclick = () => { post("/api/maj/verifier", null, "Recherche sur GitHub…"); chargerMaj(true); };
+$("u-auto").onchange = e => post("/api/maj/auto", {on: e.target.checked ? 1 : 0}, e.target.checked ? "Mises à jour automatiques" : "Mises à jour à la demande");
+$("u-anc-go").onclick = async () => {
+  const r = (REL || []).find(x => x.tag_name === $("u-sel").value); if (!r) return;
+  if (!confirm("Installer la version " + r.tag_name.slice(1) + " ? L'installation automatique sera désactivée.")) return;
+  await post("/api/maj/auto", {on: 0}); installerRel(r, true);
+};
+$("u-file").onchange = () => { $("u-send").disabled = !$("u-file").files.length; };
+$("u-send").onclick = () => {
+  const f = $("u-file").files[0]; if (!f) return;
+  if (!/\.bin$/i.test(f.name)) { toast("Choisissez un fichier .bin"); return; }
+  const fd = new FormData(); fd.append("update", f, f.name); const x = new XMLHttpRequest();
+  x.upload.onprogress = e => { if (e.lengthComputable) $("u-filei").style.width = Math.round(e.loaded / e.total * 100) + "%"; };
+  x.onload = () => { let ok = false; try { ok = JSON.parse(x.responseText).ok; } catch (e) {} $("u-sendst").textContent = ok ? "Installé : le module redémarre…" : "Refusé (" + x.status + ")"; if (ok) setTimeout(() => location.reload(), 15000); };
+  x.onerror = () => { $("u-sendst").textContent = "Échec de l'envoi"; };
+  $("u-sendst").textContent = "Envoi…"; $("u-send").disabled = true; x.open("POST", "/update"); x.send(fd);
+};
+
+// ---------- réseau Wi-Fi
+const barres = r => { const n = r >= -60 ? 4 : r >= -67 ? 3 : r >= -75 ? 2 : 1; return '<span class="bars">' + [0, 1, 2, 3].map(k => '<i class="' + (k < n ? "on" : "") + '" style="height:' + (4 + 3 * k) + 'px"></i>').join("") + "</span>"; };
+let WOUVERT = "";
+async function chargerWifi() {
+  let w; try { w = await api("/api/wifi"); } catch (e) { return; }
+  SOCLE.wifi = w;
+  const c = !!w.ssid;
+  $("w-st").textContent = c ? w.qualite : "non connecté"; $("w-st").className = "cst" + (c ? " ok" : "");
+  $("w-cur").textContent = c ? w.ssid : "—";
+  $("w-jauge").style.width = c ? Math.max(5, Math.min(100, (w.rssi + 90) / 40 * 100)) + "%" : "0";
+  $("w-rssi").textContent = c ? w.rssi + " dBm" : "—";
+  $("w-nom").textContent = "http://" + w.nom; $("w-ip").textContent = w.ip || "—";
+  $("w-bssid").textContent = w.bssid || "—"; $("w-canal").textContent = w.canal || "—"; $("w-mac").textContent = w.mac || "—";
+  if (SOCLE.module) $("w-pa").textContent = "« " + SOCLE.module.point_acces + " »";
+  const nets = (w.reseaux || []).slice().sort((a, b) => b.rssi - a.rssi), vus = new Set(), liste = [];
+  nets.forEach(n => { if (n.ssid && !vus.has(n.ssid)) { vus.add(n.ssid); liste.push(n); } });
+  $("w-liste").innerHTML = w.recherche ? '<p class="small" style="margin:0">Recherche en cours…</p>' : !liste.length ? '<p class="small" style="margin:0">Aucune recherche pour l\'instant.</p>' :
+    liste.map(n => n.ssid === w.ssid ? '<div class="net cur">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="tag">actuel</span></div>' :
+      '<div class="net" data-ssid="' + esc(n.ssid) + '" data-ouvert="' + (n.ouvert ? 1 : 0) + '">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="db">' + (n.ouvert ? "" : "🔒 ") + n.rssi + "</span></div>" +
+      (WOUVERT === n.ssid ? '<div class="pwrow">' + (n.ouvert ? "" : '<input type="password" id="w-mdp" placeholder="Mot de passe" autocomplete="off">') + '<button class="btn primary" id="w-go" style="margin:0">Connecter</button></div>' : "")).join("");
+  $("w-dernier").textContent = (w.dernier ? (w.dernierOk ? "✓ " : "⚠ ") + w.dernier + " · " : "") + (w.rechercheA ? "Dernière recherche : " + heureTxt(w.rechercheA) : "");
+  $("w-chercher").disabled = w.recherche || w.travail > 0;
+  if (w.recherche || w.travail) setTimeout(() => (SOCLE.vue === "wifi" || SOCLE.vue === "reseau") && chargerWifi(), w.travail ? 4000 : 1500);
+}
+$("w-chercher").onclick = async () => { if (await post("/api/wifi/scan")) setTimeout(chargerWifi, 1200); };
+$("w-liste").onclick = async e => {
+  if (e.target.id === "w-go") {
+    const p = $("w-mdp") ? $("w-mdp").value : "", cur = SOCLE.wifi && SOCLE.wifi.ssid;
+    if ($("w-mdp") && !p) { toast("Mot de passe nécessaire"); return; }
+    if (!confirm("Connecter le module à « " + WOUVERT + " » ? La page sera coupée quelques secondes ; en cas d'échec, retour automatique à « " + cur + " ».")) return;
+    if (await post("/api/wifi/connect", {ssid: WOUVERT, pass: p}, "Connexion en cours…")) { WOUVERT = ""; setTimeout(chargerWifi, 30000); }
+    return;
+  }
+  const n = e.target.closest(".net[data-ssid]"); if (!n) return;
+  WOUVERT = WOUVERT === n.dataset.ssid ? "" : n.dataset.ssid; await chargerWifi(); if ($("w-mdp")) $("w-mdp").focus();
+};
+$("w-oublier").onclick = () => { if (confirm("Oublier ce réseau ? Le module redémarre sur son point d'accès : il ne sera plus joignable à distance.")) post("/api/wifi/oublier", null, "Réseau oublié : le module redémarre"); };
+
+// ---------- Home Assistant
+async function chargerMqtt() {
+  let q; try { q = await api("/api/mqtt"); } catch (e) { return; }
+  $("ha-st").textContent = !q.actif ? "Désactivé" : q.connecte ? "Connecté" : "Non connecté"; $("ha-st").className = "cst" + (q.connecte ? " ok" : "");
+  $("mq-actif").checked = q.actif; $("mq-hote").value = q.hote; $("mq-port").value = q.port; $("mq-tls").checked = q.tls; $("mq-util").value = q.util;
+  $("mq-mdp").value = ""; $("mq-mdp").placeholder = q.aMdp ? "inchangé" : "";
+  $("mq-err").textContent = q.erreur || ("Sujets : " + q.sujet + "/…, découverte sous " + q.prefixe + "/…");
+}
+$("mq-ok").onclick = async () => {
+  const h = $("mq-hote").value.trim(); if ($("mq-actif").checked && !h) { toast("Adresse du serveur manquante"); return; }
+  if (await post("/api/mqtt", {actif: $("mq-actif").checked ? 1 : 0, hote: h, port: +$("mq-port").value || 8883, tls: $("mq-tls").checked ? 1 : 0, util: $("mq-util").value.trim(), mdp: $("mq-mdp").value}, "Enregistré")) setTimeout(chargerMqtt, 3000);
+};
+
+// ---------- sécurité
+$("se-ok").onclick = async () => {
+  const a = $("se-1").value, b = $("se-2").value;
+  if (a.length < 8) { toast("8 caractères au minimum"); return; }
+  if (a !== b) { toast("Les deux mots de passe diffèrent"); return; }
+  if (await post("/api/securite", {mdp: a}, "Enregistré : le navigateur va le demander (utilisateur admin)")) { $("se-1").value = $("se-2").value = ""; chargerModule(); }
+};
+
+// ---------- journal
+let JOURNAL = [];
+async function chargerJournal() {
+  try { JOURNAL = await api("/api/journal"); } catch (e) { return; }
+  $("p-journal").textContent = JOURNAL.length ? plural(JOURNAL.length, "ligne") : "";
+  $("j-lignes").innerHTML = JOURNAL.length ? JOURNAL.slice().reverse().map(l => '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>").join("") : '<p class="small" style="margin:0">Vide.</p>';
+}
+function journalTexte() { return JOURNAL.map(l => (l.e ? new Date(l.e * 1000).toLocaleString("fr-FR") : "démarrage " + l.d + " +" + Math.round(l.ms / 1000) + " s") + " [" + l.t + "] " + l.x).join("\n") + "\n"; }
+$("j-ok").onclick = async () => { const x = $("j-note").value.trim(); if (!x) return; if (await post("/api/journal/note", {x}, "Noté")) { $("j-note").value = ""; chargerJournal(); } };
+$("j-copier").onclick = async () => { try { await navigator.clipboard.writeText(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible"); } };
+$("j-export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([journalTexte()], {type: "text/plain"})); a.download = "journal-" + (SOCLE.module ? SOCLE.module.nom : "module") + ".txt"; a.click(); };
+
+// ---------- dépannage (code 0000, gardé le temps de l'onglet)
+function depOuvert() { try { return sessionStorage.getItem("depok") === "1"; } catch (e) { return !!SOCLE.depOk; } }
+function depVerrou() {
+  const ok = depOuvert();
+  $("dep-verrou").style.display = ok ? "none" : ""; $("dep-corps").hidden = !ok; $("dep-ferme").classList.toggle("hide", !ok);
+  if (!ok) { $("dep-code").value = ""; $("dep-err").textContent = ""; }
+  if (ok && SOCLE.surDepannage) SOCLE.surDepannage();
+}
+$("dep-ok").onclick = () => { if ($("dep-code").value === "0000") { try { sessionStorage.setItem("depok", "1"); } catch (e) {} SOCLE.depOk = true; depVerrou(); afficherModule(); } else $("dep-err").textContent = "Code incorrect."; };
+$("dep-code").onkeydown = e => { if (e.key === "Enter") $("dep-ok").click(); };
+$("dep-ferme").onclick = () => { try { sessionStorage.removeItem("depok"); } catch (e) {} SOCLE.depOk = false; depVerrou(); afficherModule(); };
+
+// ---------- démo (?demo) : un module fictif, pour voir l'application sans module
+function demoApi(chemin, opt) {
+  const [p, qs] = chemin.split("?"), q = new URLSearchParams(qs || "");
+  const D = SOCLE._d || (SOCLE._d = {auto: true, mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: false});
+  const now = Math.round(Date.now() / 1000);
+  if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
+  const R = {
+    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, auth: D.auth, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}},
+    "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, auto: D.auto, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
+    "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
+      reseaux: [{ssid: "Livebox-Maison", rssi: -63, ouvert: false}, {ssid: "Livebox-Maison-Ext", rssi: -66, ouvert: false}, {ssid: "FreeWifi_secure", rssi: -74, ouvert: false}, {ssid: "Voisin-5G", rssi: -83, ouvert: false}]},
+    "/api/mqtt": D.mq,
+    "/api/journal": [{n: 1, t: "S", e: now - 108000, ms: 120, d: 14, x: "Démarrage n°14, cause : mise à jour"}, {n: 2, t: "S", e: now - 107990, ms: 4100, d: 14, x: "Wi-Fi connecté à « Livebox-Maison », -63 dBm (bon)"}, {n: 3, t: "E", e: now - 5400, ms: 0, d: 14, x: "MQTT : serveur injoignable"}],
+  };
+  if (opt && opt.method === "POST") {
+    if (p === "/api/maj/auto") D.auto = q.get("on") === "1";
+    if (p === "/api/securite") D.auth = true;
+    return Promise.resolve({ok: true});
+  }
+  return Promise.resolve(R[p] || {});
+}
+
+// ---------- démarrage
+appliquerTheme();
+chargerModule();
+setInterval(() => { chargerModule(); if (SOCLE.vue === "journal") chargerJournal(); }, 10000);

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f3f5f4">
+<title>{{TITRE}}</title>
+<style>
+/*SOCLE:STYLE*/
+/*APPAREIL:STYLE*/
+</style>
+</head>
+<body>
+<main id="main">
+  <header>
+    <h1 id="title">{{TITRE}}</h1>
+    <div class="conn"><span id="dot" class="dot"></span><span id="conn">Connexion…</span><span class="spaclk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="clk">--:--</span></span><button class="rfb" id="rfBtn" aria-label="Actualiser" title="Actualiser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
+  </header>
+
+<!--APPAREIL:VUES-->
+
+  <!-- ===================== Plus ===================== -->
+  <section class="view" id="v-plus">
+<!--APPAREIL:MENU-->
+    <div class="grp">Module</div>
+    <div class="list">
+      <a data-go="maj"><span class="lt">Mise à jour</span><span class="lv" id="p-maj"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="module"><span class="lt">État du module</span><span class="lv" id="p-module"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="reseau"><span class="lt">Réseau Wi-Fi</span><span class="lv" id="p-reseau"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="ha"><span class="lt">Home Assistant</span><span class="lv" id="p-ha"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="secu"><span class="lt">Sécurité</span><span class="lv" id="p-secu"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="appli"><span class="lt">Application</span><span class="lv" id="p-appli"></span><span class="chev" aria-hidden="true">›</span></a>
+    </div>
+    <div class="grp">Assistance</div>
+    <div class="list">
+      <a data-go="journal"><span class="lt">Journal</span><span class="lv" id="p-journal"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="dep"><span class="lt">Dépannage</span><span class="lv" id="p-dep">🔒</span><span class="chev" aria-hidden="true">›</span></a>
+    </div>
+  </section>
+
+  <!-- Mise à jour -->
+  <section class="view" id="v-maj" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Mise à jour</h2></div>
+    <section class="card upd wait" id="u-card">
+      <div class="updic" id="u-ic" aria-hidden="true">…</div>
+      <div class="updtitle" id="u-titre">Recherche d'une mise à jour…</div>
+      <div class="bigver" id="u-ver">—</div>
+      <div class="small" id="u-txt"></div>
+      <div id="u-notes" class="notes hide"></div>
+      <div class="bar hide" id="u-bar"><i id="u-bari"></i></div>
+      <button class="btn primary wide hide" id="u-inst">Installer</button>
+      <button class="btn wide" id="u-verif">Rechercher maintenant</button>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin-top:14px;text-align:left"><span><b style="font-weight:600">Installer automatiquement</b><br><span class="small">les nouvelles versions, dès leur publication</span></span><label class="sw"><input type="checkbox" id="u-auto"><span></span></label></div>
+    </section>
+    <details class="card fold" id="u-anc"><summary>Revenir à une autre version</summary>
+      <select id="u-sel" aria-label="Version à installer" style="width:100%;margin-top:10px"></select>
+      <div class="small" style="margin-top:8px;padding:10px;background:var(--warn-bg);color:var(--warn);border-radius:10px">L'installation automatique sera désactivée, pour garder la version choisie.</div>
+      <button class="btn wide" id="u-anc-go">Installer cette version</button>
+    </details>
+    <details class="card fold"><summary>Depuis un fichier .bin</summary>
+      <p class="small">Pour un module sans accès à Internet : le fichier <b id="u-fichier">…-mise-a-jour.bin</b> téléchargé sur GitHub (rubrique Releases), puis envoyé au module.</p>
+      <input type="file" id="u-file" accept=".bin">
+      <div class="bar"><i id="u-filei" style="width:0"></i></div>
+      <button class="btn wide" id="u-send" disabled>Envoyer et installer</button>
+      <div class="small" id="u-sendst"></div>
+    </details>
+  </section>
+
+  <!-- Réseau Wi-Fi -->
+  <section class="view" id="v-reseau" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Réseau Wi-Fi</h2><span class="cst ok" id="w-st"></span></div>
+    <section class="card">
+      <div class="label" style="margin:0">Connecté à</div>
+      <div class="wcur" id="w-cur">—</div>
+      <div class="bar"><i id="w-jauge" style="width:0"></i></div>
+      <div class="ivtk"><span>instable −80</span><span>bon −67</span><span>excellent −50</span></div>
+      <div class="kv" style="margin-top:8px"><span>Signal</span><span id="w-rssi">—</span></div>
+      <div class="kv"><span>Adresse de la page</span><span id="w-nom">—</span></div>
+      <div class="kv"><span>Adresse IP</span><span id="w-ip">—</span></div>
+    </section>
+    <a class="btn wide" data-go="wifi" style="background:var(--card)">Changer de réseau Wi-Fi</a>
+    <details class="card fold" style="margin-top:12px"><summary>Avancé</summary>
+      <div class="kv"><span>Borne (BSSID)</span><span id="w-bssid" style="font-family:var(--mono)">—</span></div>
+      <div class="kv"><span>Canal</span><span id="w-canal">—</span></div>
+      <div class="kv"><span>Adresse MAC</span><span id="w-mac" style="font-family:var(--mono)">—</span></div>
+      <p class="small">Adresse IP fixe : dans votre box, réservez une adresse (« bail statique ») pour ce module, reconnaissable à son adresse MAC.</p>
+      <p class="small">« Oublier ce réseau » efface le réseau enregistré : le module ouvre alors son point d'accès <b id="w-pa">…</b> pour en choisir un autre. À faire sur place uniquement.</p>
+      <button class="btn danger" id="w-oublier">Oublier ce réseau</button>
+    </details>
+  </section>
+
+  <!-- Changer de réseau -->
+  <section class="view" id="v-wifi" data-retour="reseau">
+    <div class="phead"><a class="back" data-go="reseau" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Changer de réseau</h2></div>
+    <p class="small" style="margin:0 4px 10px">Réseaux vus par le module, du plus fort au plus faible. Le nouveau réseau doit être sur la même box pour que la page reste accessible ; en cas d'échec, le module revient seul sur l'ancien après 25 s.</p>
+    <section class="card"><div id="w-liste"><p class="small" style="margin:0">Aucune recherche pour l'instant.</p></div></section>
+    <button class="btn wide" id="w-chercher" style="background:var(--card)">Rechercher les réseaux</button>
+    <div class="small center" id="w-dernier" style="margin-top:8px"></div>
+  </section>
+
+  <!-- Home Assistant -->
+  <section class="view" id="v-ha" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Home Assistant</h2><span class="cst" id="ha-st">—</span></div>
+    <section class="card">
+      <p class="small" style="margin:4px 0 10px">Facultatif. Le module envoie ses données à un serveur MQTT (par exemple Mosquitto dans votre Home Assistant) et y apparaît tout seul. Connexion chiffrée (TLS, port 8883) conseillée ; aucun port à ouvrir dans la box.</p>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="mq-actif"><span></span></label></div>
+      <label class="fld">Serveur<input type="text" id="mq-hote" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex. mqtt.mondomaine.fr"></label>
+      <label class="fld">Port<input type="number" id="mq-port" min="1" max="65535" placeholder="8883"></label>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin:6px 0"><span>Connexion chiffrée (TLS)</span><label class="sw"><input type="checkbox" id="mq-tls"><span></span></label></div>
+      <label class="fld">Utilisateur<input type="text" id="mq-util" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="fld">Mot de passe<input type="password" id="mq-mdp" maxlength="64" autocomplete="new-password"></label>
+      <button class="btn primary" id="mq-ok">Enregistrer</button>
+      <p class="small" id="mq-err"></p>
+    </section>
+  </section>
+
+  <!-- Sécurité -->
+  <section class="view" id="v-secu" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Sécurité</h2><span class="cst" id="se-st">—</span></div>
+    <section class="card">
+      <div class="label">Mot de passe de l'application</div>
+      <p class="small" style="margin:0 0 8px">Il protège l'application, ses réglages et la mise à jour. Le navigateur le demande une fois : utilisateur <b>admin</b>. Il ne figure jamais dans le code publié.</p>
+      <label class="fld">Nouveau mot de passe (8 à 32 caractères)<input type="password" id="se-1" maxlength="32" autocomplete="new-password"></label>
+      <label class="fld">Confirmez<input type="password" id="se-2" maxlength="32" autocomplete="new-password"></label>
+      <button class="btn primary" id="se-ok">Enregistrer</button>
+      <p class="small">Il circule en clair sur le réseau local (pas de HTTPS sur le module) : n'ouvrez jamais le module directement sur Internet. Mot de passe oublié : réinstallation par câble USB en effaçant le module.</p>
+    </section>
+  </section>
+
+  <!-- Application -->
+  <section class="view" id="v-appli" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Application</h2></div>
+    <section class="card">
+      <div class="label">Apparence</div>
+      <div class="seg f3" id="theme"><button data-t="auto">Auto</button><button data-t="light">Clair</button><button data-t="dark">Sombre</button></div>
+      <p class="small">Gardé sur ce téléphone.</p>
+    </section>
+  </section>
+
+  <!-- État du module -->
+  <section class="view" id="v-module" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>État du module</h2><span class="cst ok" id="mo-st">En marche</span></div>
+    <section class="card">
+      <div class="label">Fonctionnement</div>
+      <div class="kv"><span>Version</span><span id="mo-ver">—</span></div>
+      <div class="kv"><span>En marche depuis</span><span id="mo-up">—</span></div>
+      <div class="kv"><span>Dernier redémarrage</span><span id="mo-raison">—</span></div>
+      <div class="kv"><span>Redémarrages</span><span id="mo-n">—</span></div>
+    </section>
+    <section class="card">
+      <div class="chead"><div class="label">Mémoire</div><span class="cst" id="mo-memst"></span></div>
+      <div class="bar"><i id="mo-mem" style="width:0"></i></div>
+      <div class="small" id="mo-memtxt" style="margin-top:6px">—</div>
+    </section>
+    <section class="card"><button class="btn danger wide" id="mo-reboot" style="margin-top:0">Redémarrer le module</button></section>
+  </section>
+
+  <!-- Journal -->
+  <section class="view" id="v-journal" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Journal</h2></div>
+    <section class="card">
+      <div class="lrow"><input type="text" id="j-note" maxlength="100" placeholder="Ajouter une note (ce que vous venez de faire)" style="flex:1;min-width:0"><button class="btn primary" id="j-ok" style="margin:0">Noter</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
+    </section>
+    <section class="card"><div id="j-lignes"><p class="small" style="margin:0">Chargement…</p></div></section>
+  </section>
+
+  <!-- Dépannage (protégé par le code 0000) -->
+  <section class="view" id="v-dep" data-retour="plus">
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Dépannage</h2><button class="pill hide" id="dep-ferme">Verrouiller</button></div>
+    <section class="card" id="dep-verrou">
+      <div class="label">Accès protégé</div>
+      <p class="small" style="margin:0 0 10px">Le dépannage peut agir directement sur l'appareil : entrez le code d'accès.</p>
+      <div class="lrow"><input type="password" id="dep-code" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Code" aria-label="Code d'accès" style="flex:1;min-width:0"><button class="btn primary" id="dep-ok" style="margin:0">Ouvrir</button></div>
+      <div class="small" id="dep-err" style="margin-top:6px;color:var(--warm)"></div>
+    </section>
+    <div id="dep-corps" hidden>
+<!--APPAREIL:DEPANNAGE-->
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs" aria-label="Onglets">
+  <a class="act" data-tab="home"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>Accueil</a>
+  <a data-tab="hist"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 3 3 5-6"/></svg></span>Historique</a>
+  <a data-tab="plus"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>Plus<span class="tdot hide" id="p-dot"></span></a>
+</nav>
+<div id="toast" role="status"></div>
+<script>
+/*SOCLE:SCRIPT*/
+</script>
+<script>
+/*APPAREIL:SCRIPT*/
+</script>
+</body>
+</html>

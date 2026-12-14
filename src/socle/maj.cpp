@@ -29,6 +29,29 @@ void Maj::demarrer(const char* versionMin) {
     routes();
 }
 
+// Lit un manifeste (connexion chiffrée sans vérification du certificat : ce sont les empreintes qui comptent).
+static bool lireTexte(const String& url, std::string& sortie, String& erreur) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(10);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(10000);
+    if (!http.begin(client, url)) {
+        erreur = "adresse impossible à ouvrir";
+        return false;
+    }
+    int code = http.GET();
+    if (code != 200) {
+        erreur = code < 0 ? String("GitHub injoignable") : "GitHub a répondu " + String(code);
+        http.end();
+        return false;
+    }
+    sortie = http.getString().c_str();
+    http.end();
+    return true;
+}
+
 void Maj::echec(const String& pourquoi) {
     snprintf(etat_, sizeof(etat_), "erreur: %s", pourquoi.c_str());
     pct_ = -1;
@@ -37,6 +60,26 @@ void Maj::echec(const String& pourquoi) {
 
 void Maj::executer(void*) {
     Maj& m = g_maj;
+    // Version choisie dans l'application : l'adresse et l'empreinte viennent du manifeste de cette version.
+    if (!m.url_.length()) {
+        std::string doc;
+        String err;
+        if (!lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err)) {
+            m.echec("manifeste de la version " + m.ver_ + " : " + err);
+            m.tache_ = nullptr;
+            vTaskDelete(NULL);
+            return;
+        }
+        m.url_ = jsonLireTexte(doc, variante(), "url").c_str();
+        m.sha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
+        m.sha_.toLowerCase();
+        if (!m.url_.startsWith(prefixe() + "v" + m.ver_ + "/") || m.url_.indexOf("..") >= 0 || m.sha_.length() != 64) {
+            m.echec("manifeste de la version " + m.ver_ + " invalide");
+            m.tache_ = nullptr;
+            vTaskDelete(NULL);
+            return;
+        }
+    }
     noyau().journal('S', "Mise à jour en ligne : téléchargement de la version %s", m.ver_.c_str());
     WiFiClientSecure client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
@@ -137,12 +180,15 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     for (size_t i = 0; verOk && i < ver.length(); i++) verOk = isdigit((unsigned char)ver[i]) || ver[i] == '.';
     if (!verOk) return "version invalide";
     if (tache_) return "mise à jour déjà en cours";
-    // Le fichier doit appartenir à la version publiée correspondante, dans le dépôt de l'appareil.
-    String p = prefixe() + "v" + ver + "/";
-    if (!url.startsWith(p) || url.indexOf("..") >= 0) return "adresse refusée";
-    bool shaOk = sha.length() == 64;
-    for (size_t i = 0; shaOk && i < sha.length(); i++) shaOk = isxdigit((unsigned char)sha[i]);
-    if (!shaOk) return "empreinte invalide";
+    // Sans adresse : celle du manifeste de la version (lu par la tâche). Avec : elle doit appartenir à la version
+    // publiée correspondante, dans le dépôt de l'appareil.
+    if (url.length()) {
+        String p = prefixe() + "v" + ver + "/";
+        if (!url.startsWith(p) || url.indexOf("..") >= 0) return "adresse refusée";
+        bool shaOk = sha.length() == 64;
+        for (size_t i = 0; shaOk && i < sha.length(); i++) shaOk = isxdigit((unsigned char)sha[i]);
+        if (!shaOk) return "empreinte invalide";
+    }
     const char* actuelle = noyau().identite().version;
     int cmp = compareVersions(ver.c_str(), actuelle);
     if (cmp <= 0 && !force) return "pas plus récente";
@@ -169,25 +215,13 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
 
 void Maj::lireManifeste() {
     verifieA_ = noyau().epoch();
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setTimeout(10);
-    HTTPClient http;
-    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-    http.setTimeout(10000);
-    String url = "https://github.com/" + String(noyau().identite().depot) + "/releases/latest/download/manifest.json";
-    if (!http.begin(client, url)) {
-        erreurVerif_ = "adresse impossible à ouvrir";
+    std::string doc;
+    String err;
+    if (!lireTexte("https://github.com/" + String(noyau().identite().depot) + "/releases/latest/download/manifest.json",
+                   doc, err)) {
+        erreurVerif_ = err;
         return;
     }
-    int code = http.GET();
-    if (code != 200) {
-        erreurVerif_ = code < 0 ? "GitHub injoignable" : "GitHub a répondu " + String(code);
-        http.end();
-        return;
-    }
-    std::string doc = http.getString().c_str();
-    http.end();
     derniere_ = jsonLireTexte(doc, nullptr, "version").c_str();
     derniereUrl_ = jsonLireTexte(doc, variante(), "url").c_str();
     derniereSha_ = jsonLireTexte(doc, variante(), "sha256").c_str();

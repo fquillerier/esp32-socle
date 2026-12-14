@@ -1,0 +1,24 @@
+<!-- Exemple d'appareil : ses vues, son menu, son dépannage, son script. -->
+<!--STYLE-->
+.big{font-size:48px;font-weight:800;text-align:center;margin:18px 0}
+<!--/STYLE-->
+<!--VUES-->
+  <section class="view on" id="v-home">
+    <section class="card"><div class="label">Signal Wi-Fi</div><div class="big" id="ex-rssi">—</div></section>
+  </section>
+  <section class="view" id="v-hist">
+    <section class="card"><div class="label">Historique</div><p class="small">Relevés toutes les 5 minutes.</p></section>
+  </section>
+<!--/VUES-->
+<!--MENU-->
+    <div class="grp">Exemple</div>
+    <div class="list"><a data-go="home"><span class="lt">Accueil</span><span class="lv">signal</span><span class="chev" aria-hidden="true">›</span></a></div>
+<!--/MENU-->
+<!--DEPANNAGE-->
+    <section class="card"><div class="label">Outils de l'appareil</div><p class="small">Ici, les outils propres à l'appareil.</p></section>
+<!--/DEPANNAGE-->
+<!--SCRIPT-->
+async function tickEx(){try{const e=await api("/api/etat");$("ex-rssi").textContent=e.wifi.rssi+" dBm"}catch(x){}}
+SOCLE.demoAppareil=(p)=>p==="/api/etat"?{wifi:{rssi:-63}}:null;
+tickEx();setInterval(tickEx,5000);
+<!--/SCRIPT-->

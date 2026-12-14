@@ -5,7 +5,7 @@
 //  - automatique (réglable) : le module lit toutes les 6 h le manifeste de la dernière version
 //    (releases/latest/download/manifest.json) et installe une version plus récente de sa variante ;
 //  - à la demande depuis l'application, y compris une version antérieure (liste lue par le téléphone sur l'API
-//    GitHub) : POST /api/maj/installer?url=&sha=&ver=[&force=1].
+//    GitHub) : POST /api/maj/installer?ver=[&force=1] ; le module lit alors le manifeste de cette version.
 //  Le module télécharge lui-même le fichier, vérifie son empreinte SHA-256, l'écrit dans l'autre moitié de la
 //  flash et ne bascule qu'ensuite : en cas d'échec il garde la version en cours. L'adresse doit être celle d'une
 //  version publiée du dépôt de l'appareil.

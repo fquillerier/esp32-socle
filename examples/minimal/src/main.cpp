@@ -1,5 +1,7 @@
-// Exemple minimal d'appareil sur le socle : réseau, serveur web, une route à lui.
+// Exemple minimal d'appareil sur le socle : tout le socle, une route et un relevé à lui.
 #include <Socle.h>
+
+#include "webui.h"  // généré : python3 outils/assembler.py ... --entete examples/minimal/src/webui.h
 
 static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/esp32-socle", "Exemple-Setup", false};
 
@@ -12,30 +14,22 @@ static socle::Historique g_hist;
 static socle::StockageFichier g_fichier("/hist.bin");
 
 void setup() {
-    socle::noyau().demarrer(ID);
     socle::web().route("/api/etat", HTTP_GET, [] {
-        socle::web().json("{\"version\":\"0.1.0\",\"wifi\":" + socle::reseau().jsonEtat() + "}");
+        socle::web().json("{\"wifi\":{\"rssi\":" + std::to_string(socle::reseau().rssi()) + "}}");
     });
-    socle::maj().demarrer("0.1.0");
     socle::mqtt().quandConnecte([] {
         socle::mqtt().decouverte("sensor", "rssi",
                                  "{\"name\":\"Signal Wi-Fi\",\"uniq_id\":\"exemple_rssi\",\"stat_t\":\"exemple/rssi\","
                                  "\"unit_of_meas\":\"dBm\",\"dev\":" +
                                      socle::mqtt().jsonAppareil("Exemple") + "}");
     });
+    socle::demarrer(ID, "0.1.0", WEBUI_GZ, sizeof(WEBUI_GZ));
     socle::historiqueFlash(g_hist, g_fichier, sizeof(Releve), 4096, 1);
     socle::noyau().chaque(300000, [] {
         Releve r{socle::noyau().epoch(), (int16_t)socle::reseau().rssi(), 0};
         if (r.t) g_hist.ajouter(&r);
+        socle::mqtt().publier("exemple/rssi", std::to_string(r.rssi));
     });
-    socle::mqtt().demarrer();
-    socle::reseau().demarrer();
 }
 
-void loop() {
-    socle::noyau().boucle();
-    socle::reseau().boucle();
-    socle::web().boucle();
-    socle::maj().boucle();
-    socle::mqtt().boucle();
-}
+void loop() { socle::boucle(); }
