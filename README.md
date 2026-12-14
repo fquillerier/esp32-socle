@@ -9,12 +9,12 @@ socle fournit le reste, identique partout :
 |---|---|---|
 | Noyau | identité, journal (survit aux redémarrages et coupures), heure, réglages, tâches planifiées, redémarrage propre, chien de garde | ✅ 0.1 |
 | Textes | catalogue des textes, français ; l'anglais s'ajoutera sans toucher au code | ✅ 0.1 |
-| Réseau | point d'accès de configuration, nom `.local`, recherche des réseaux, changement avec retour sur l'ancien | à venir |
-| Web | serveur, application compressée, mot de passe, API | à venir |
-| Mise à jour | en ligne depuis GitHub (SHA-256), versions complète et légère, version antérieure | à venir |
-| MQTT / Home Assistant | connexion chiffrée ou non, déclaration des entités | à venir |
-| Historique | fichier circulaire en flash, écritures groupées | à venir |
-| Interface | style, menus et pages communes de l'application | à venir |
+| Réseau | point d'accès de configuration non bloquant, nom `.local`, recherche des réseaux, changement avec retour sur l'ancien | ✅ 0.2 |
+| Web | serveur, application compressée, mot de passe, API, journal | ✅ 0.2 |
+| Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
+| MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
+| Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées | ✅ 0.5 |
+| Interface | style du spa, en-tête, menu Plus, pages communes, dépannage protégé (0000), outil d'assemblage | ✅ 0.6 |
 
 ## Utilisation (PlatformIO)
 
@@ -24,11 +24,11 @@ platform = espressif32@6.3.2
 framework = arduino
 board = esp32dev
 board_build.partitions = min_spiffs.csv
-lib_deps = https://github.com/fquillerier/esp32-socle.git#v0.1.0
+lib_deps = https://github.com/fquillerier/esp32-socle.git#576aa97bd042d4c7dd28794df107ac7ea107e841  ; socle 0.6.0
 ```
 
-Chaque appareil fixe la version du socle qu'il utilise : une évolution du socle n'arrive dans un appareil que
-lorsqu'on la reprend volontairement.
+Chaque appareil fixe la version du socle qu'il utilise, par le numéro de commit (comme le spa pour ses
+bibliothèques) : une évolution du socle n'arrive dans un appareil que lorsqu'on la reprend volontairement.
 
 ## Tests
 
@@ -37,3 +37,15 @@ Les parties pures (journal, versions, JSON, textes) se testent sur PC :
 ```sh
 g++ -std=c++17 -Isrc test/host/test_socle.cpp src/socle/{version,json,journal,textes,historique}.cpp -o t && ./t
 ```
+
+## Application web d'un appareil
+
+L'appareil écrit seulement ses parties (vues, menu, dépannage, style, script) dans un fichier HTML découpé par
+des commentaires ; `outils/assembler.py` les fusionne avec le socle (`web/`) et produit l'en-tête compressé :
+
+```sh
+python3 outils/assembler.py --socle web --appareil examples/minimal/web/appareil.html --titre Exemple \
+  --entete examples/minimal/src/webui.h --html build/index.html
+```
+
+`build/index.html?demo` s'ouvre dans un navigateur sans module (données fictives).
