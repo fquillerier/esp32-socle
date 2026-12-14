@@ -1,0 +1,219 @@
+#include "reseau.h"
+
+#include <ESPmDNS.h>
+#include <WiFi.h>
+#include <WiFiManager.h>
+
+#include "json.h"
+#include "noyau.h"
+#include "web.h"
+
+namespace socle {
+
+static Reseau g_reseau;
+Reseau& reseau() { return g_reseau; }
+
+static WiFiManager g_wm;
+static const uint32_t CONNEXION_MS = 25000UL;  // délai pour rejoindre un nouveau réseau
+static const uint32_t PORTAIL_S =
+    300;  // le portail se referme après 5 min sans action, le module réessaie son réseau...
+static const uint32_t PORTAIL_APRES_MS = 60000UL;  // et rouvre le portail s'il reste introuvable 1 min
+
+const char* Reseau::qualite(int r) {
+    if (r >= -60) return "excellent";
+    if (r >= -67) return "bon";
+    if (r >= -75) return "moyen";
+    if (r >= -82) return "faible";
+    return "très faible";
+}
+
+bool Reseau::connecte() const { return WiFi.status() == WL_CONNECTED; }
+int Reseau::rssi() const { return connecte() ? WiFi.RSSI() : 0; }
+String Reseau::ssid() const { return connecte() ? WiFi.SSID() : String(); }
+String Reseau::ip() const { return connecte() ? WiFi.localIP().toString() : String(); }
+
+void Reseau::demarrer() {
+    const Identite& id = noyau().identite();
+    WiFi.setHostname(id.nom);  // avant WiFi.mode(), pour être transmis à la box
+    WiFi.mode(WIFI_STA);
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);  // plusieurs bornes du même nom : la plus forte
+    WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+    WiFi.setAutoReconnect(true);
+
+    g_wm.setHostname(id.nom);
+    g_wm.setTitle(id.titre);
+    g_wm.setConfigPortalBlocking(false);  // l'appareil continue de tourner pendant le portail
+    g_wm.setConfigPortalTimeout(PORTAIL_S);
+    g_wm.setConnectTimeout(20);
+    g_wm.setSaveConfigCallback([] { noyau().journal('S', "Réseau Wi-Fi choisi depuis le point d'accès"); });
+    if (g_wm.autoConnect(id.pointAcces)) {
+        noyau().journal('S', "Wi-Fi : connecté à « %s »", WiFi.SSID().c_str());
+    } else {
+        portailOuvert_ = true;
+        portailMs_ = millis();
+        noyau().journal('S', "Wi-Fi : réseau introuvable, point d'accès « %s » ouvert", id.pointAcces);
+    }
+    routes();
+}
+
+void Reseau::portail(bool ouvrir) {
+    const Identite& id = noyau().identite();
+    if (ouvrir && !portailOuvert_) {
+        g_wm.startConfigPortal(id.pointAcces);
+        portailOuvert_ = true;
+        portailMs_ = millis();
+        noyau().journal('S', "Wi-Fi : réseau toujours introuvable, point d'accès « %s » ouvert", id.pointAcces);
+    } else if (!ouvrir && portailOuvert_) {
+        g_wm.stopConfigPortal();
+        portailOuvert_ = false;
+    }
+}
+
+void Reseau::boucle() {
+    uint32_t maintenant = millis();
+    if (portailOuvert_) {
+        g_wm.process();
+        // Le portail s'est refermé seul (délai) : on réessaie le réseau enregistré.
+        if (!g_wm.getConfigPortalActive() && !g_wm.getWebPortalActive()) {
+            portailOuvert_ = false;
+            essaiMs_ = maintenant;
+            WiFi.mode(WIFI_STA);
+            WiFi.begin();
+        }
+    }
+
+    bool c = connecte();
+    if (c && !etaitConnecte_) {
+        if (portailOuvert_) portail(false);
+        const Identite& id = noyau().identite();
+        if (MDNS.begin(id.nom)) MDNS.addService("http", "tcp", 80);
+        noyau().journal('S', "Wi-Fi connecté à « %s », %d dBm (%s), IP %s, http://%s.local", WiFi.SSID().c_str(),
+                        WiFi.RSSI(), qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom);
+        if (!web().demarre()) web().demarrer();
+        if (quandConnecte_) quandConnecte_();
+    } else if (!c && etaitConnecte_) {
+        essaiMs_ = maintenant;
+        noyau().journal('E', "Wi-Fi perdu, reconnexion");
+    }
+    etaitConnecte_ = c;
+    // Réseau introuvable depuis un moment, hors changement en cours : on rouvre le portail.
+    if (!c && !portailOuvert_ && !travail_ && essaiMs_ && maintenant - essaiMs_ > PORTAIL_APRES_MS) portail(true);
+
+    // Recherche asynchrone
+    if (recherche_) {
+        int n = WiFi.scanComplete();
+        if (n != WIFI_SCAN_RUNNING) {
+            recherche_ = false;
+            npoints_ = 0;
+            for (int i = 0; i < n && npoints_ < MAX_POINTS; i++) {
+                Point& p = points_[npoints_++];
+                p.ssid = WiFi.SSID(i);
+                p.bssid = WiFi.BSSIDstr(i);
+                p.rssi = WiFi.RSSI(i);
+                p.canal = WiFi.channel(i);
+                p.ouvert = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+            }
+            WiFi.scanDelete();
+            rechercheA_ = noyau().epoch();
+            noyau().journal('S', "Recherche Wi-Fi : %d points d'accès vus", npoints_);
+        }
+    }
+
+    // Changement de réseau, avec retour sur l'ancien en cas d'échec
+    if (travail_ == 1 && maintenant - travailMs_ > 800) {  // laisser partir la réponse HTTP
+        noyau().journal('W', "Changement de réseau Wi-Fi : « %s »", nouveauSsid_.c_str());
+        WiFi.disconnect(false);
+        delay(100);
+        if (nouveauMdp_.length())
+            WiFi.begin(nouveauSsid_.c_str(), nouveauMdp_.c_str());
+        else
+            WiFi.begin(nouveauSsid_.c_str());
+        travail_ = 2;
+        travailMs_ = maintenant;
+    } else if (travail_ == 2) {
+        if (c) {
+            fin(true, "Connecté à « " + WiFi.SSID() + " », " + String(WiFi.RSSI()) + " dBm (" + qualite(WiFi.RSSI()) +
+                          "), IP " + WiFi.localIP().toString());
+        } else if (maintenant - travailMs_ > CONNEXION_MS) {
+            noyau().journal('E', "Échec de connexion à « %s » : retour à « %s »", nouveauSsid_.c_str(),
+                            ancienSsid_.c_str());
+            WiFi.disconnect(false);
+            delay(100);
+            WiFi.begin(ancienSsid_.c_str(), ancienMdp_.c_str());
+            travail_ = 3;
+            travailMs_ = maintenant;
+        }
+    } else if (travail_ == 3) {
+        if (c) {
+            fin(false, "Connexion à « " + nouveauSsid_ + " » impossible (mot de passe ou signal ?) : retour à « " +
+                           WiFi.SSID() + " »");
+        } else if (maintenant - travailMs_ > CONNEXION_MS) {
+            fin(false, "Connexion à « " + nouveauSsid_ + " » impossible, retour à « " + ancienSsid_ +
+                           " » pas encore établi : le module réessaie seul, puis ouvre son point d'accès");
+            essaiMs_ = maintenant;
+        }
+    }
+}
+
+void Reseau::fin(bool ok, const String& message) {
+    travail_ = 0;
+    dernier_ = message;
+    dernierOk_ = ok;
+    dernierA_ = noyau().epoch();
+    noyau().journal(ok ? 'S' : 'E', "%s", message.c_str());
+}
+
+std::string Reseau::jsonEtat() const {
+    bool c = connecte();
+    std::string j = "{\"ssid\":" + jsonTexte(c ? WiFi.SSID().c_str() : "") + ",\"rssi\":" + std::to_string(rssi()) +
+                    ",\"qualite\":" + jsonTexte(c ? qualite(WiFi.RSSI()) : "") +
+                    ",\"bssid\":" + jsonTexte(c ? WiFi.BSSIDstr().c_str() : "") +
+                    ",\"canal\":" + std::to_string(c ? WiFi.channel() : 0) + ",\"ip\":" + jsonTexte(ip().c_str()) +
+                    ",\"mac\":" + jsonTexte(WiFi.macAddress().c_str()) +
+                    ",\"nom\":" + jsonTexte((std::string(noyau().identite().nom) + ".local").c_str()) +
+                    ",\"recherche\":" + jsonBool(recherche_) + ",\"rechercheA\":" + std::to_string(rechercheA_) +
+                    ",\"travail\":" + std::to_string(travail_) + ",\"dernier\":" + jsonTexte(dernier_.c_str()) +
+                    ",\"dernierOk\":" + jsonBool(dernierOk_) + ",\"dernierA\":" + std::to_string(dernierA_) +
+                    ",\"reseaux\":[";
+    for (int i = 0; i < npoints_; i++) {
+        if (i) j += ",";
+        j += "{\"ssid\":" + jsonTexte(points_[i].ssid.c_str()) + ",\"bssid\":" + jsonTexte(points_[i].bssid.c_str()) +
+             ",\"rssi\":" + std::to_string(points_[i].rssi) + ",\"canal\":" + std::to_string(points_[i].canal) +
+             ",\"ouvert\":" + jsonBool(points_[i].ouvert) + "}";
+    }
+    return j + "]}";
+}
+
+void Reseau::routes() {
+    Web& w = web();
+    w.route("/api/wifi", HTTP_GET, [this, &w] { w.json(jsonEtat()); });
+    w.route("/api/wifi/scan", HTTP_POST, [this, &w] {
+        if (recherche_ || travail_) return w.erreur("occupé");
+        WiFi.scanNetworks(true, true);  // asynchrone, réseaux cachés compris
+        recherche_ = true;
+        w.ok();
+    });
+    w.route("/api/wifi/connect", HTTP_POST, [this, &w] {
+        String s = w.arg("ssid"), p = w.arg("pass");
+        if (!s.length() || s.length() > 32 || p.length() > 63)
+            return w.erreur("nom de réseau ou mot de passe invalide");
+        if (recherche_ || travail_) return w.erreur("occupé");
+        ancienSsid_ = WiFi.SSID();
+        ancienMdp_ = WiFi.psk();
+        nouveauSsid_ = s;
+        nouveauMdp_ = p;
+        travail_ = 1;
+        travailMs_ = millis();
+        w.ok();
+    });
+    w.route("/api/wifi/oublier", HTTP_POST, [&w] {
+        noyau().journal('W', "Réseau Wi-Fi oublié : point d'accès au redémarrage");
+        w.ok();
+        noyau().apres(800, [] {
+            WiFi.disconnect(true, true);  // efface le réseau enregistré
+            noyau().redemarrer("réseau Wi-Fi oublié");
+        });
+    });
+}
+
+}  // namespace socle
