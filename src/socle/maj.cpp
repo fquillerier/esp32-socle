@@ -5,6 +5,7 @@
 #include <WiFiClientSecure.h>
 #include <mbedtls/sha256.h>
 
+#include "https.h"
 #include "json.h"
 #include "noyau.h"
 #include "reseau.h"
@@ -29,27 +30,9 @@ void Maj::demarrer(const char* versionMin) {
     routes();
 }
 
-// Lit un manifeste (connexion chiffrée sans vérification du certificat : ce sont les empreintes qui comptent).
+// Lit un manifeste (diagnostic précis en cas d'échec : https.h).
 static bool lireTexte(const String& url, std::string& sortie, String& erreur) {
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setTimeout(10);
-    HTTPClient http;
-    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-    http.setTimeout(10000);
-    if (!http.begin(client, url)) {
-        erreur = "adresse impossible à ouvrir";
-        return false;
-    }
-    int code = http.GET();
-    if (code != 200) {
-        erreur = code < 0 ? String("GitHub injoignable") : "GitHub a répondu " + String(code);
-        http.end();
-        return false;
-    }
-    sortie = http.getString().c_str();
-    http.end();
-    return true;
+    return lireHttps(url, sortie, erreur, "GitHub");
 }
 
 void Maj::echec(const String& pourquoi) {
@@ -102,8 +85,11 @@ void Maj::executer(void*) {
             if (!http.begin(client, m.url_)) break;
         }
         if (code != 200) {
-            m.echec(code < 0 ? "connexion impossible (mémoire " + String(ESP.getMaxAllocHeap() / 1024) +
-                                   " Ko d'un bloc) : redémarrez le module puis réessayez"
+            char tls[96] = "";
+            client.lastError(tls, sizeof(tls));
+            m.echec(code < 0 ? String(HTTPClient::errorToString(code)) + (tls[0] ? String(", ") + tls : "") +
+                                   " (mémoire " + String(ESP.getFreeHeap() / 1024) + " Ko, bloc " +
+                                   String(ESP.getMaxAllocHeap() / 1024) + " Ko)"
                              : "GitHub a répondu " + String(code));
             break;
         }

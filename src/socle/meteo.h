@@ -41,7 +41,7 @@ class Meteo {
     uint32_t releveA_ = 0, releveMs_ = 0, prochain_ = 0;
     volatile bool enCours_ = false, nouveau_ = false;
     bool aReleve_ = false;
-    char erreur_[64] = "";
+    char erreur_[200] = "";
     String url_;  // préparée avant la tâche (les réglages peuvent changer pendant)
 };
 

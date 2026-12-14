@@ -1,9 +1,8 @@
 #include "meteo.h"
 
-#include <HTTPClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 
+#include "https.h"
 #include "json.h"
 #include "mqtt.h"
 #include "noyau.h"
@@ -54,33 +53,21 @@ void Meteo::declarerMqtt() {
 // Relevé dans une tâche à part : une requête lente ne retarde jamais la boucle de l'appareil (radio).
 void Meteo::tache(void*) {
     Meteo& me = meteo();
-    WiFiClientSecure client;
-    client.setInsecure();  // donnée publique, non sensible
-    client.setTimeout(10);
-    HTTPClient http;
-    http.setTimeout(10000);
     String err;
-    if (!http.begin(client, me.url_)) {
-        err = "adresse impossible à ouvrir";
-    } else {
-        int code = http.GET();
-        if (code != 200) {
-            err = code < 0 ? String("Open-Meteo injoignable") : "Open-Meteo a répondu " + String(code);
+    std::string doc;
+    if (lireHttps(me.url_, doc, err, "Open-Meteo")) {
+        MeteoActuelle m;
+        if (lireOpenMeteo(doc, m)) {
+            me.m_ = m;
+            me.releveA_ = noyau().epoch();
+            me.releveMs_ = millis();
+            me.aReleve_ = true;
+            me.nouveau_ = true;
         } else {
-            MeteoActuelle m;
-            if (lireOpenMeteo(http.getString().c_str(), m)) {
-                me.m_ = m;
-                me.releveA_ = noyau().epoch();
-                me.releveMs_ = millis();
-                me.aReleve_ = true;
-                me.nouveau_ = true;
-            } else {
-                err = "réponse illisible";
-            }
+            err = "Open-Meteo : réponse illisible";
         }
-        http.end();
     }
-    if (err.length() && err != me.erreur_) noyau().journal('E', "Météo : %s", err.c_str());
+    if (err.length() && err != me.erreur_) noyau().journal('E', "Météo, %s", err.c_str());
     snprintf(me.erreur_, sizeof(me.erreur_), "%s", err.c_str());
     me.prochain_ = millis() + (err.length() ? REESSAI : PERIODE);
     me.enCours_ = false;
@@ -100,7 +87,7 @@ void Meteo::boucle() {
         "https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&timezone=auto"
         "&latitude=" +
         lat_ + "&longitude=" + lon_;
-    if (xTaskCreatePinnedToCore(tache, "meteo", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(tache, "meteo", 12288, nullptr, 1, nullptr, 0) != pdPASS) {
         enCours_ = false;
         prochain_ = millis() + REESSAI;
     }

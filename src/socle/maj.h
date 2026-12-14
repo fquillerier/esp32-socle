@@ -48,7 +48,7 @@ class Maj {
     const char* versionMin_ = "0.0.0";
     void* tache_ = nullptr;
     volatile int pct_ = -1;
-    char etat_[96] = "";  // "", "telechargement", "erreur: ...", "fait"
+    char etat_[240] = "";  // "", "telechargement", "erreur: ...", "fait"
     String url_, sha_, ver_;
     bool auto_ = true;
     bool aVerifier_ = true;
