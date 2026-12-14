@@ -16,4 +16,9 @@ std::string jsonNombre1(float v);
 std::string jsonNombreOuNull(bool present, float v);
 inline const char* jsonBool(bool b) { return b ? "true" : "false"; }
 
+// Lecture minimale d'un document JSON connu (manifeste de mise à jour) : la valeur texte de `cle`, cherchée dans
+// l'objet `objet` s'il est donné (sinon au premier niveau trouvé). Chaîne vide si absente. Pas d'échappement
+// complexe : suffisant pour des adresses, versions et empreintes.
+std::string jsonLireTexte(const std::string& doc, const char* objet, const char* cle);
+
 }  // namespace socle

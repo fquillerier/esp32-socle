@@ -28,6 +28,10 @@ class Web {
     // Ajoute une route ; `protegee` : soumise au mot de passe s'il est défini. Les routes ajoutées avant le
     // démarrage sont gardées et installées au démarrage.
     void route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool protegee = true);
+    // Route d'envoi de fichier (multipart) : `envoi` reçoit les morceaux, `fin` répond. Toujours protégée : sans
+    // le mot de passe, les morceaux sont ignorés.
+    using GestionnaireEnvoi = std::function<void(HTTPUpload&)>;
+    void routeEnvoi(const char* chemin, Gestionnaire fin, GestionnaireEnvoi envoi);
     // L'application (page HTML compressée gzip, générée à la compilation).
     void application(const uint8_t* gz, size_t taille);
 
@@ -49,6 +53,7 @@ class Web {
         HTTPMethod methode;
         Gestionnaire g;
         bool protegee;
+        GestionnaireEnvoi envoi;
     };
     bool autorise();
     void installer(const Route& r);

@@ -39,6 +39,19 @@ int main() {
     CHECK(jsonNombre1(20.46f) == "20.5" && jsonNombre1(-0.01f) == "0.0", "nombres : %s", jsonNombre1(-0.01f).c_str());
     CHECK(jsonNombreOuNull(false, 1) == "null", "null");
 
+    {
+        std::string m =
+            "{\"version\":\"1.2.0\",\"complet\":{\"url\":\"https://a/v1.2.0/c.bin\",\"sha256\":\"ab\"},"
+            "\"leger\":{\"url\":\"https://a/v1.2.0/l.bin\",\"sha256\":\"cd\"}}";
+        CHECK(jsonLireTexte(m, nullptr, "version") == "1.2.0", "version");
+        CHECK(
+            jsonLireTexte(m, "leger", "url") == "https://a/v1.2.0/l.bin" && jsonLireTexte(m, "leger", "sha256") == "cd",
+            "objet leger");
+        CHECK(jsonLireTexte(m, "complet", "sha256") == "ab" && jsonLireTexte(m, "absent", "url").empty() &&
+                  jsonLireTexte(m, "complet", "version").empty(),
+              "objet complet, absences");
+    }
+
     // UTF-8 : pas de caractère coupé
     {
         char b[6];

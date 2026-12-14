@@ -1,10 +1,11 @@
 #pragma once
 // esp32-socle : socle commun des modules ESP32 (spa, radiateurs, ...).
-// Briques : noyau (identité, journal, heure, réglages, tâches), textes, réseau Wi-Fi, serveur web ; à venir :
-// mise à jour, MQTT / Home Assistant, historique, interface.
+// Briques : noyau (identité, journal, heure, réglages, tâches), textes, réseau Wi-Fi, serveur web, mise à jour ; à
+// venir : MQTT / Home Assistant, historique, interface.
 
 #include "socle/journal.h"
 #include "socle/json.h"
+#include "socle/maj.h"
 #include "socle/noyau.h"
 #include "socle/reseau.h"
 #include "socle/textes.h"

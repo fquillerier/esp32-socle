@@ -1,0 +1,281 @@
+#include "maj.h"
+
+#include <HTTPClient.h>
+#include <Update.h>
+#include <WiFiClientSecure.h>
+#include <mbedtls/sha256.h>
+
+#include "json.h"
+#include "noyau.h"
+#include "reseau.h"
+#include "textes.h"
+#include "version.h"
+#include "web.h"
+
+namespace socle {
+
+static Maj g_maj;
+Maj& maj() { return g_maj; }
+
+static const uint32_t VERIF_MS = 6UL * 3600UL * 1000UL;  // toutes les 6 h
+static const uint32_t VERIF_ATTENTE_MS = 180000UL;       // pas avant 3 min après le démarrage
+
+static String prefixe() { return "https://github.com/" + String(noyau().identite().depot) + "/releases/download/"; }
+static const char* variante() { return noyau().identite().legere ? "leger" : "complet"; }
+
+void Maj::demarrer(const char* versionMin) {
+    versionMin_ = versionMin;
+    auto_ = noyau().reglagesSocle().getBool("maj_auto", true);
+    routes();
+}
+
+void Maj::echec(const String& pourquoi) {
+    snprintf(etat_, sizeof(etat_), "erreur: %s", pourquoi.c_str());
+    pct_ = -1;
+    noyau().journal('E', "Mise à jour échouée : %s", pourquoi.c_str());
+}
+
+void Maj::executer(void*) {
+    Maj& m = g_maj;
+    noyau().journal('S', "Mise à jour en ligne : téléchargement de la version %s", m.ver_.c_str());
+    WiFiClientSecure client;
+    client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
+    client.setTimeout(15);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(15000);
+    bool ok = false;
+    do {
+        if (!http.begin(client, m.url_)) {
+            m.echec("adresse impossible à ouvrir");
+            break;
+        }
+        int code = -1;
+        for (int essai = 0; essai < 3; essai++) {  // la connexion chiffrée demande ~45 Ko d'un bloc
+            code = http.GET();
+            if (code > 0) break;
+            http.end();
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            if (!http.begin(client, m.url_)) break;
+        }
+        if (code != 200) {
+            m.echec(code < 0 ? "connexion impossible (mémoire " + String(ESP.getMaxAllocHeap() / 1024) +
+                                   " Ko d'un bloc) : redémarrez le module puis réessayez"
+                             : "GitHub a répondu " + String(code));
+            break;
+        }
+        int taille = http.getSize();
+        if (taille <= 0 || !Update.begin(taille, U_FLASH)) {
+            m.echec("pas de place pour " + String(taille) + " octets");
+            break;
+        }
+        mbedtls_sha256_context sha;
+        mbedtls_sha256_init(&sha);
+        mbedtls_sha256_starts(&sha, 0);
+        WiFiClient* flux = http.getStreamPtr();
+        static uint8_t tampon[2048];
+        int fait = 0;
+        uint32_t derniereDonnee = millis();
+        bool fluxOk = true;
+        while (fait < taille) {
+            size_t dispo = flux->available();
+            if (dispo) {
+                int n = flux->readBytes(tampon, dispo > sizeof(tampon) ? sizeof(tampon) : dispo);
+                if (n <= 0) continue;
+                mbedtls_sha256_update(&sha, tampon, n);
+                if (Update.write(tampon, n) != (size_t)n) {
+                    fluxOk = false;
+                    m.echec("écriture en flash échouée");
+                    break;
+                }
+                fait += n;
+                m.pct_ = (int)((int64_t)fait * 100 / taille);
+                derniereDonnee = millis();
+            } else if (!http.connected() || millis() - derniereDonnee > 20000) {
+                fluxOk = false;
+                m.echec("téléchargement interrompu à " + String(m.pct_) + " %");
+                break;
+            } else {
+                delay(5);
+            }
+        }
+        uint8_t empreinte[32];
+        mbedtls_sha256_finish(&sha, empreinte);
+        mbedtls_sha256_free(&sha);
+        if (!fluxOk) {
+            Update.abort();
+            break;
+        }
+        char hex[65];
+        for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", empreinte[i]);
+        if (m.sha_ != hex) {
+            Update.abort();
+            m.echec(t("maj.empreinte"));
+            break;
+        }
+        if (!Update.end(true)) {
+            m.echec(String("vérification échouée (") + Update.errorString() + ")");
+            break;
+        }
+        ok = true;
+    } while (false);
+    http.end();
+    if (ok) {
+        strlcpy(m.etat_, "fait", sizeof(m.etat_));
+        m.pct_ = 100;
+        noyau().redemarrer(("mise à jour vers " + m.ver_).c_str(), 1500);  // laisse l'application voir "fait"
+    }
+    m.tache_ = nullptr;
+    vTaskDelete(NULL);
+}
+
+std::string Maj::installer(const String& url, const String& shaIn, const String& verIn, bool force, const char* qui) {
+    String sha = shaIn, ver = verIn;
+    sha.toLowerCase();
+    if (ver.startsWith("v")) ver = ver.substring(1);
+    bool verOk = ver.length() > 0 && ver.length() < 16 && isdigit((unsigned char)ver[0]);
+    for (size_t i = 0; verOk && i < ver.length(); i++) verOk = isdigit((unsigned char)ver[i]) || ver[i] == '.';
+    if (!verOk) return "version invalide";
+    if (tache_) return "mise à jour déjà en cours";
+    // Le fichier doit appartenir à la version publiée correspondante, dans le dépôt de l'appareil.
+    String p = prefixe() + "v" + ver + "/";
+    if (!url.startsWith(p) || url.indexOf("..") >= 0) return "adresse refusée";
+    bool shaOk = sha.length() == 64;
+    for (size_t i = 0; shaOk && i < sha.length(); i++) shaOk = isxdigit((unsigned char)sha[i]);
+    if (!shaOk) return "empreinte invalide";
+    const char* actuelle = noyau().identite().version;
+    int cmp = compareVersions(ver.c_str(), actuelle);
+    if (cmp <= 0 && !force) return "pas plus récente";
+    if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
+    url_ = url;
+    sha_ = sha;
+    ver_ = ver;
+    strlcpy(etat_, "telechargement", sizeof(etat_));
+    pct_ = 0;
+    noyau().journal('W', "%s : %s %s (installée : %s)", qui,
+                    cmp > 0    ? "mise à jour vers"
+                    : cmp == 0 ? "réinstallation de"
+                               : "retour à",
+                    ver.c_str(), actuelle);
+    TaskHandle_t h = nullptr;
+    if (xTaskCreatePinnedToCore(executer, "maj", 16384, nullptr, 1, &h, 0) != pdPASS) {
+        strlcpy(etat_, "erreur: démarrage impossible", sizeof(etat_));
+        pct_ = -1;
+        return "démarrage impossible";
+    }
+    tache_ = h;
+    return "";
+}
+
+void Maj::lireManifeste() {
+    verifieA_ = noyau().epoch();
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(10);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setTimeout(10000);
+    String url = "https://github.com/" + String(noyau().identite().depot) + "/releases/latest/download/manifest.json";
+    if (!http.begin(client, url)) {
+        erreurVerif_ = "adresse impossible à ouvrir";
+        return;
+    }
+    int code = http.GET();
+    if (code != 200) {
+        erreurVerif_ = code < 0 ? "GitHub injoignable" : "GitHub a répondu " + String(code);
+        http.end();
+        return;
+    }
+    std::string doc = http.getString().c_str();
+    http.end();
+    derniere_ = jsonLireTexte(doc, nullptr, "version").c_str();
+    derniereUrl_ = jsonLireTexte(doc, variante(), "url").c_str();
+    derniereSha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
+    erreurVerif_ = derniere_.length() ? "" : "manifeste illisible";
+}
+
+// La lecture du manifeste (connexion chiffrée, quelques secondes) tourne à part : la boucle de l'appareil
+// (la radio des radiateurs, le bus du spa) n'est pas bloquée.
+void Maj::tacheVerif(void*) {
+    g_maj.lireManifeste();
+    g_maj.verifFaite_ = true;
+    g_maj.verifEnCours_ = false;
+    vTaskDelete(NULL);
+}
+
+void Maj::boucle() {
+    uint32_t maintenant = millis();
+    if (verifFaite_) {
+        verifFaite_ = false;
+        decider();
+    }
+    if (tache_ || verifEnCours_ || !reseau().connecte() || maintenant < VERIF_ATTENTE_MS) return;
+    if (!aVerifier_ && maintenant - verifierMs_ < VERIF_MS) return;
+    aVerifier_ = false;
+    verifierMs_ = maintenant;
+    verifEnCours_ = true;
+    if (xTaskCreatePinnedToCore(tacheVerif, "majverif", 12288, nullptr, 1, nullptr, 0) != pdPASS) verifEnCours_ = false;
+}
+
+void Maj::decider() {
+    const char* actuelle = noyau().identite().version;
+    if (auto_ && derniere_.length() && derniereUrl_.length() && compareVersions(derniere_.c_str(), actuelle) > 0) {
+        std::string r = installer(derniereUrl_, derniereSha_, derniere_, false, "Mise à jour automatique");
+        if (!r.empty()) noyau().journal('E', "Mise à jour automatique impossible : %s", r.c_str());
+    }
+}
+
+std::string Maj::jsonEtat() const {
+    const Identite& id = noyau().identite();
+    return "{\"version\":" + jsonTexte(id.version) + ",\"variante\":" + jsonTexte(variante()) +
+           ",\"depot\":" + jsonTexte(id.depot) + ",\"min\":" + jsonTexte(versionMin_) +
+           ",\"etat\":" + jsonTexte(etat_) + ",\"progression\":" + std::to_string(pct_) +
+           ",\"auto\":" + jsonBool(auto_) + ",\"derniere\":" + jsonTexte(derniere_.c_str()) +
+           ",\"verifieA\":" + std::to_string(verifieA_) + ",\"erreur\":" + jsonTexte(erreurVerif_.c_str()) + "}";
+}
+
+void Maj::routes() {
+    Web& w = web();
+    w.route("/api/maj", HTTP_GET, [this, &w] { w.json(jsonEtat()); });
+    w.route("/api/maj/verifier", HTTP_POST, [this, &w] {
+        verifier();
+        w.ok();
+    });
+    w.route("/api/maj/auto", HTTP_POST, [this, &w] {
+        auto_ = w.arg("on") == "1";
+        noyau().reglagesSocle().putBool("maj_auto", auto_);
+        w.ok();
+    });
+    w.route("/api/maj/installer", HTTP_POST, [this, &w] {
+        std::string r = installer(w.arg("url"), w.arg("sha"), w.arg("ver"), w.arg("force") == "1", "Application");
+        if (!r.empty()) return w.erreur(r.c_str());
+        w.ok();
+    });
+    // Envoi manuel d'un fichier .bin (multipart). La réponse part une fois le fichier reçu.
+    w.routeEnvoi(
+        "/update",
+        [this, &w] {
+            if (envoiOk_) {
+                w.ok();
+                noyau().redemarrer("mise à jour manuelle", 1500);
+            } else {
+                w.erreur(Update.hasError() ? Update.errorString() : "fichier refusé");
+            }
+        },
+        [this](HTTPUpload& u) {
+            if (u.status == UPLOAD_FILE_START) {
+                envoiOk_ = false;
+                noyau().journal('W', "Mise à jour manuelle : %s", u.filename.c_str());
+                if (tache_ || !Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.abort();
+            } else if (u.status == UPLOAD_FILE_WRITE) {
+                if (Update.isRunning() && Update.write(u.buf, u.currentSize) != u.currentSize) Update.abort();
+            } else if (u.status == UPLOAD_FILE_END) {
+                envoiOk_ = Update.isRunning() && Update.end(true);
+                if (!envoiOk_) noyau().journal('E', "Mise à jour manuelle refusée : %s", Update.errorString());
+            } else if (u.status == UPLOAD_FILE_ABORTED) {
+                Update.abort();
+            }
+        });
+}
+
+}  // namespace socle

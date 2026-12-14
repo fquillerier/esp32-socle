@@ -61,7 +61,14 @@ void Web::route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool pro
         noyau().journal('E', "trop de routes web (%s)", chemin);
         return;
     }
-    routes_[nroutes_] = {chemin, methode, g, protegee};
+    routes_[nroutes_] = {chemin, methode, g, protegee, nullptr};
+    if (serveur_) installer(routes_[nroutes_]);
+    nroutes_++;
+}
+
+void Web::routeEnvoi(const char* chemin, Gestionnaire fin, GestionnaireEnvoi envoi) {
+    if (nroutes_ >= sizeof(routes_) / sizeof(routes_[0])) return;
+    routes_[nroutes_] = {chemin, HTTP_POST, fin, true, envoi};
     if (serveur_) installer(routes_[nroutes_]);
     nroutes_++;
 }
@@ -69,6 +76,23 @@ void Web::route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool pro
 void Web::installer(const Route& r) {
     Gestionnaire g = r.g;
     bool p = r.protegee;
+    if (r.envoi) {
+        GestionnaireEnvoi e = r.envoi;
+        serveur_->on(
+            r.chemin.c_str(), HTTP_POST,
+            [this, g] {
+                if (!autorise()) return;
+                g();
+            },
+            [this, e] {
+                HTTPUpload& u = serveur_->upload();
+                static bool permis = false;
+                if (u.status == UPLOAD_FILE_START)
+                    permis = !motDePasseDefini() || serveur_->authenticate(UTILISATEUR, mdp_.c_str());
+                if (permis) e(u);
+            });
+        return;
+    }
     serveur_->on(r.chemin.c_str(), r.methode, [this, g, p] {
         if (p && !autorise()) return;
         g();

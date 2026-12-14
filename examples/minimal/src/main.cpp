@@ -8,6 +8,7 @@ void setup() {
     socle::web().route("/api/etat", HTTP_GET, [] {
         socle::web().json("{\"version\":\"0.1.0\",\"wifi\":" + socle::reseau().jsonEtat() + "}");
     });
+    socle::maj().demarrer("0.1.0");
     socle::reseau().demarrer();
 }
 
@@ -15,4 +16,5 @@ void loop() {
     socle::noyau().boucle();
     socle::reseau().boucle();
     socle::web().boucle();
+    socle::maj().boucle();
 }

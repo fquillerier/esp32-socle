@@ -97,14 +97,20 @@ void Noyau::boucle() {
     }
 }
 
+// Le journal peut être écrit depuis d'autres tâches (mise à jour en ligne) : un verrou le protège.
+static SemaphoreHandle_t g_verrouJournal = nullptr;
+
 void Noyau::journal(char type, const char* fmt, ...) {
+    if (!g_verrouJournal) g_verrouJournal = xSemaphoreCreateMutex();
     char texte[JOURNAL_LONGUEUR + 16];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(texte, sizeof(texte), fmt, ap);
     va_end(ap);
+    xSemaphoreTake(g_verrouJournal, portMAX_DELAY);
     journal_.ajouter(type, texte, epoch(), millis());
     if (type == 'E') erreurRecente_ = true;
+    xSemaphoreGive(g_verrouJournal);
     Serial.printf("[%c] %s\n", type, texte);
 }
 
