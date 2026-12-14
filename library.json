@@ -1,6 +1,6 @@
 {
   "name": "esp32-socle",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Socle commun des modules ESP32 (spa, radiateurs, ...) : réseau, application web, mise à jour en ligne, MQTT et Home Assistant, historique, journal.",
   "keywords": [
     "esp32",
@@ -29,6 +29,10 @@
     {
       "name": "WiFiManager",
       "version": "https://github.com/tzapu/WiFiManager.git#d82d0a1b9fca741b9ec44accdf553606a6576dda"
+    },
+    {
+      "name": "knolleary/PubSubClient",
+      "version": "2.8"
     }
   ]
 }
