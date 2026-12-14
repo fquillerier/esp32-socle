@@ -3,6 +3,8 @@
 // Briques : noyau (identité, journal, heure, réglages, tâches), textes, réseau Wi-Fi, serveur web, mise à jour ; à
 // venir : MQTT / Home Assistant, historique, interface.
 
+#include "socle/historique.h"
+#include "socle/historique_flash.h"
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/maj.h"

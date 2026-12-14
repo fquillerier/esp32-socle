@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "socle/historique.h"
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/textes.h"
@@ -109,6 +110,64 @@ int main() {
         CHECK(strcmp(t("err.auth"), "code required") == 0 && strcmp(t("radio.ok"), "radio prête") == 0,
               "anglais, sinon français");
         textes().langue(Langue::FR);
+    }
+
+    // Historique circulaire
+    {
+        struct Memoire : Stockage {
+            std::string d;
+            int ecritures = 0;
+            bool lire(size_t p, void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(o, d.data() + p, k);
+                return true;
+            }
+            bool ecrire(size_t p, const void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(&d[p], o, k);
+                ecritures++;
+                return true;
+            }
+            bool vider(size_t t) override {
+                d.assign(t, '\0');
+                return true;
+            }
+        } mem;
+        struct E {
+            uint32_t t;
+            int16_t c;
+            uint8_t piece, flags;
+        };
+        Historique h;
+        CHECK(h.ouvrir(&mem, sizeof(E), 10, 1) && h.nombre() == 0, "nouveau fichier");
+        for (uint32_t i = 1; i <= 4; i++) {
+            E e{1000 + i, (int16_t)(200 + i), 0, 0};
+            h.ajouter(&e);
+        }
+        CHECK(h.enAttente() == 4 && mem.ecritures == 1, "en attente, pas encore écrit");
+        int vus = 0;
+        h.parcourir(1002, [&](const uint8_t*) { vus++; });
+        CHECK(vus == 3, "parcours en attente compris : %d", vus);
+        CHECK(h.ecrire() && h.enAttente() == 0, "écriture groupée");
+        for (uint32_t i = 5; i <= 13; i++) {
+            E e{1000 + i, (int16_t)(200 + i), 0, 0};
+            h.ajouter(&e);
+        }
+        h.ecrire();
+        uint32_t premier = 0, dernier = 0;
+        vus = 0;
+        h.parcourir(0, [&](const uint8_t* r) {
+            uint32_t t;
+            memcpy(&t, r, 4);
+            if (!vus) premier = t;
+            dernier = t;
+            vus++;
+        });
+        CHECK(vus == 10 && premier == 1004 && dernier == 1013, "circulaire : %d, %u..%u", vus, premier, dernier);
+        Historique h2;
+        CHECK(h2.ouvrir(&mem, sizeof(E), 10, 1) && h2.nombre() == 10, "relu après redémarrage");
+        Historique h3;
+        CHECK(h3.ouvrir(&mem, sizeof(E), 10, 2) && h3.nombre() == 0, "format changé : effacé");
     }
 
     printf("%d vérifications, %d échec(s)\n", n, ko);

@@ -35,5 +35,5 @@ lorsqu'on la reprend volontairement.
 Les parties pures (journal, versions, JSON, textes) se testent sur PC :
 
 ```sh
-g++ -std=c++17 -Isrc test/host/test_socle.cpp src/socle/{version,json,journal,textes}.cpp -o t && ./t
+g++ -std=c++17 -Isrc test/host/test_socle.cpp src/socle/{version,json,journal,textes,historique}.cpp -o t && ./t
 ```
