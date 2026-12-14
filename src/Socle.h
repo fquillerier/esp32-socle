@@ -8,6 +8,7 @@
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/maj.h"
+#include "socle/meteo.h"
 #include "socle/mqtt.h"
 #include "socle/noyau.h"
 #include "socle/reseau.h"

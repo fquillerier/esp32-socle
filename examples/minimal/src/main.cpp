@@ -8,7 +8,7 @@ static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/e
 struct Releve {
     uint32_t t;
     int16_t rssi;
-    uint16_t libre;
+    int16_t ext;  // température extérieure en 0,1 °C (météo du socle), INT16_MIN si inconnue
 };
 static socle::Historique g_hist;
 static socle::StockageFichier g_fichier("/hist.bin");
@@ -24,9 +24,10 @@ void setup() {
                                      socle::mqtt().jsonAppareil("Exemple") + "}");
     });
     socle::demarrer(ID, "0.1.0", WEBUI_GZ, sizeof(WEBUI_GZ));
-    socle::historiqueFlash(g_hist, g_fichier, sizeof(Releve), 4096, 1);
+    socle::historiqueFlash(g_hist, g_fichier, sizeof(Releve), 4096, 2);
     socle::noyau().chaque(300000, [] {
-        Releve r{socle::noyau().epoch(), (int16_t)socle::reseau().rssi(), 0};
+        Releve r{socle::noyau().epoch(), (int16_t)socle::reseau().rssi(),
+                 socle::meteo().disponible() ? (int16_t)lroundf(socle::meteo().temperature() * 10) : INT16_MIN};
         if (r.t) g_hist.ajouter(&r);
         socle::mqtt().publier("exemple/rssi", std::to_string(r.rssi));
     });

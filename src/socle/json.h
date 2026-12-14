@@ -20,5 +20,7 @@ inline const char* jsonBool(bool b) { return b ? "true" : "false"; }
 // l'objet `objet` s'il est donné (sinon au premier niveau trouvé). Chaîne vide si absente. Pas d'échappement
 // complexe : suffisant pour des adresses, versions et empreintes.
 std::string jsonLireTexte(const std::string& doc, const char* objet, const char* cle);
+// Même recherche pour une valeur numérique (ex. "temperature_2m":4.3). Faux si absente ou non numérique.
+bool jsonLireNombre(const std::string& doc, const char* objet, const char* cle, float& valeur);
 
 }  // namespace socle

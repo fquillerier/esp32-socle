@@ -14,6 +14,7 @@ socle fournit le reste, identique partout :
 | Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
 | Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées | ✅ 0.5 |
+| Météo | température extérieure relevée par le module (Open-Meteo, 30 min), accueil, historique, Home Assistant | ✅ 0.7 |
 | Interface | style du spa, en-tête, menu Plus, pages communes, dépannage protégé (0000), outil d'assemblage | ✅ 0.6 |
 
 ## Utilisation (PlatformIO)

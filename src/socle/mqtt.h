@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace socle {
 
@@ -37,8 +38,9 @@ class Mqtt {
     bool publier(const std::string& sujet, const std::string& message, bool retenu = false);
     // Abonnement (refait à chaque reconnexion) ; `rappel` est appelé dans la boucle de l'appareil.
     void abonner(const std::string& sujet, Reception rappel);
-    // Appelée dans la boucle à chaque (re)connexion : le moment de publier la découverte et les états.
-    void quandConnecte(std::function<void()> f) { quandConnecte_ = f; }
+    // Appelées dans la boucle à chaque (re)connexion : le moment de publier la découverte et les états.
+    // Plusieurs possibles (l'appareil, la météo du socle…).
+    void quandConnecte(std::function<void()> f) { quandConnecte_.push_back(f); }
 
     std::string jsonEtat() const;
 
@@ -52,7 +54,7 @@ class Mqtt {
     uint16_t port_ = 8883;
     volatile bool connecte_ = false, reconnecte_ = false, relire_ = false, resabonner_ = false;
     String erreur_;
-    std::function<void()> quandConnecte_;
+    std::vector<std::function<void()>> quandConnecte_;
 };
 
 Mqtt& mqtt();

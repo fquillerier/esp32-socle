@@ -4,6 +4,7 @@
 
 #include "json.h"
 #include "maj.h"
+#include "meteo.h"
 #include "mqtt.h"
 #include "reseau.h"
 #include "web.h"
@@ -33,7 +34,8 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
             ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
             ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
             ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
-            ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() + "}";
+            ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
+            ",\"meteo\":" + meteo().jsonEtat() + "}";
         w.json(j);
     });
     w.route("/api/titre", HTTP_POST, [&w] {
@@ -46,6 +48,7 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
     });
     maj().demarrer(versionMin);
     mqtt().demarrer();
+    meteo().demarrer();
     reseau().demarrer();
 }
 
@@ -55,6 +58,7 @@ void boucle() {
     web().boucle();
     maj().boucle();
     mqtt().boucle();
+    meteo().boucle();
 }
 
 }  // namespace socle

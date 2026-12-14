@@ -173,7 +173,7 @@ void Mqtt::tache(void*) {
 void Mqtt::boucle() {
     if (reconnecte_ && connecte_) {
         reconnecte_ = false;
-        if (quandConnecte_) quandConnecte_();
+        for (auto& f : quandConnecte_) f();
     }
     for (int i = 0; i < 8; i++) {
         Message msg;
