@@ -1,0 +1,171 @@
+#include "noyau.h"
+
+#include <esp_system.h>
+#include <esp_task_wdt.h>
+#include <stdarg.h>
+#include <sys/time.h>
+#include <time.h>
+
+namespace socle {
+
+// Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour).
+__NOINIT_ATTR static MemoireJournal g_memoireJournal;
+
+static const uint32_t HEURE_VALIDE = 1700000000UL;  // avant : heure pas encore reçue d'Internet
+static const uint32_t CHIEN_DE_GARDE_S = 30;
+static const uint32_t JOURNAL_FLASH_MS = 600000UL;         // copie en flash toutes les 10 min si changement
+static const uint32_t JOURNAL_FLASH_ERREUR_MS = 300000UL;  // 5 min après une erreur
+static const size_t JOURNAL_FLASH_LIGNES = 3900 / sizeof(LigneJournal);  // une entrée NVS : moins de 4000 octets
+
+static Noyau g_noyau;
+Noyau& noyau() { return g_noyau; }
+
+static const char* texteRaison(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON:
+            return "mise sous tension";
+        case ESP_RST_SW:
+            return "redémarrage demandé";
+        case ESP_RST_PANIC:
+            return "plantage";
+        case ESP_RST_INT_WDT:
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_WDT:
+            return "chien de garde";
+        case ESP_RST_BROWNOUT:
+            return "baisse de tension";
+        case ESP_RST_DEEPSLEEP:
+            return "réveil";
+        default:
+            return "autre";
+    }
+}
+
+void Noyau::demarrer(const Identite& id) {
+    id_ = id;
+    Serial.begin(115200);
+    socle_.begin("socle", false);
+    app_.begin("app", false);
+    demarrage_ = socle_.getUShort("demarrages", 0) + 1;
+    socle_.putUShort("demarrages", demarrage_);
+    esp_reset_reason_t r = esp_reset_reason();
+    raison_ = texteRaison(r);
+
+    journal_.attacher(&g_memoireJournal);
+    // Après une coupure de courant la mémoire est perdue : on repart de la copie en flash.
+    if (r == ESP_RST_POWERON || r == ESP_RST_BROWNOUT || journal_.dernier() == 0) restaurerJournal();
+    journal_.numeroDemarrage(demarrage_);
+    journalSauve_ = journal_.dernier();
+
+    setenv("TZ", SOCLE_FUSEAU, 1);
+    tzset();
+    configTzTime(SOCLE_FUSEAU, "pool.ntp.org", "time.google.com");
+
+    esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
+    esp_task_wdt_add(NULL);
+
+    journal('S', "Démarrage n°%u, cause : %s, %s %s%s", demarrage_, raison_, id_.nom, id_.version,
+            id_.legere ? " (léger)" : "");
+}
+
+void Noyau::boucle() {
+    esp_task_wdt_reset();
+    uint32_t maintenant = millis();
+    for (size_t i = 0; i < ntaches_; i++) {
+        Planifiee& p = taches_[i];
+        if ((int32_t)(maintenant - p.prochaine) < 0) continue;
+        Tache t = p.t;  // copie : la tâche peut en planifier ou en annuler d'autres
+        if (p.periode) {
+            p.prochaine = maintenant + p.periode;
+        } else {
+            taches_[i] = taches_[--ntaches_];
+            i--;
+        }
+        if (t) t();
+    }
+    // Copie du journal en flash : régulière si changement, plus tôt après une erreur.
+    if (journal_.dernier() != journalSauve_) {
+        uint32_t attente = erreurRecente_ ? JOURNAL_FLASH_ERREUR_MS : JOURNAL_FLASH_MS;
+        if (maintenant - journalSauveMs_ >= attente) sauverJournal();
+    }
+    if (redemarrageA_ && (int32_t)(maintenant - redemarrageA_) >= 0) {
+        for (size_t i = 0; i < navant_; i++)
+            if (avant_[i]) avant_[i]();
+        sauverJournal();
+        Serial.flush();
+        esp_restart();
+    }
+}
+
+void Noyau::journal(char type, const char* fmt, ...) {
+    char texte[JOURNAL_LONGUEUR + 16];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(texte, sizeof(texte), fmt, ap);
+    va_end(ap);
+    journal_.ajouter(type, texte, epoch(), millis());
+    if (type == 'E') erreurRecente_ = true;
+    Serial.printf("[%c] %s\n", type, texte);
+}
+
+uint32_t Noyau::epoch() const {
+    time_t t = time(nullptr);
+    return (uint32_t)t >= HEURE_VALIDE ? (uint32_t)t : 0;
+}
+
+bool Noyau::heureLocale(uint32_t e, struct tm& sortie) const {
+    if (!e) return false;
+    time_t t = e;
+    return localtime_r(&t, &sortie) != nullptr;
+}
+
+int Noyau::chaque(uint32_t ms, Tache t) {
+    if (ntaches_ >= MAX_TACHES) {
+        journal('E', "trop de tâches planifiées");
+        return 0;
+    }
+    int id = prochainId_++;
+    taches_[ntaches_++] = {id, ms ? ms : 1, millis() + ms, t};
+    return id;
+}
+
+int Noyau::apres(uint32_t ms, Tache t) {
+    int id = chaque(ms, t);
+    if (id) taches_[ntaches_ - 1].periode = 0;
+    return id;
+}
+
+void Noyau::annuler(int id) {
+    for (size_t i = 0; i < ntaches_; i++)
+        if (taches_[i].id == id) {
+            taches_[i] = taches_[--ntaches_];
+            return;
+        }
+}
+
+void Noyau::avantRedemarrage(Tache t) {
+    if (navant_ < MAX_AVANT) avant_[navant_++] = t;
+}
+
+void Noyau::redemarrer(const char* raison, uint32_t delaiMs) {
+    journal('S', "Redémarrage : %s", raison);
+    redemarrageA_ = millis() + delaiMs;
+    if (!redemarrageA_) redemarrageA_ = 1;
+}
+
+void Noyau::sauverJournal() {
+    static LigneJournal copie[JOURNAL_FLASH_LIGNES];
+    size_t n = journal_.copier(copie, JOURNAL_FLASH_LIGNES);
+    socle_.putBytes("journal", copie, n * sizeof(LigneJournal));
+    journalSauve_ = journal_.dernier();
+    journalSauveMs_ = millis();
+    erreurRecente_ = false;
+}
+
+void Noyau::restaurerJournal() {
+    static LigneJournal copie[JOURNAL_FLASH_LIGNES];
+    size_t octets = socle_.getBytes("journal", copie, sizeof(copie));
+    journal_.restaurer(copie, octets / sizeof(LigneJournal));
+}
+
+}  // namespace socle

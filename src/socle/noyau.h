@@ -1,0 +1,90 @@
+#pragma once
+// Noyau du socle : identité de l'appareil, journal, heure, réglages, tâches planifiées, redémarrage propre,
+// chien de garde. Chaque appareil appelle socle::noyau().demarrer(...) dans setup() et boucle() dans loop().
+
+#include <Arduino.h>
+#include <Preferences.h>
+
+#include <functional>
+
+#include "journal.h"
+
+namespace socle {
+
+struct Identite {
+    const char* nom;         // nom réseau : "lvi" donne http://lvi.local
+    const char* titre;       // titre affiché par défaut dans l'application
+    const char* version;     // version du firmware, "1.0.0"
+    const char* depot;       // dépôt GitHub des versions, "fquillerier/lvi-radiateurs"
+    const char* pointAcces;  // point d'accès de première configuration, "LVI-Radiateurs"
+    bool legere;             // firmware léger (page de secours, pilotage par Home Assistant)
+};
+
+// Fuseau horaire de la France (heure d'été européenne).
+#define SOCLE_FUSEAU "CET-1CEST,M3.5.0,M10.5.0/3"
+
+class Noyau {
+  public:
+    using Tache = std::function<void()>;
+
+    void demarrer(const Identite& id);
+    void boucle();
+    const Identite& identite() const { return id_; }
+
+    // Journal (voir journal.h pour les types de ligne). printf : journal('S', "Wi-Fi : %s", ssid).
+    void journal(char type, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+    Journal& journalBrut() { return journal_; }
+
+    // Heure Unix (0 tant qu'elle n'est pas connue : elle vient d'Internet) et heure locale.
+    uint32_t epoch() const;
+    bool heureLocale(uint32_t epoch, struct tm& sortie) const;
+
+    uint16_t numeroDemarrage() const { return demarrage_; }
+    const char* raisonDemarrage() const { return raison_; }
+    uint32_t secondesDepuisDemarrage() const { return millis() / 1000; }
+
+    // Tâches : `chaque` répète, `apres` ne s'exécute qu'une fois. Renvoient un numéro pour `annuler`.
+    int chaque(uint32_t ms, Tache t);
+    int apres(uint32_t ms, Tache t);
+    void annuler(int id);
+
+    // Réglages de l'appareil (mémoire flash NVS, espace "app"). Le socle range les siens dans "socle".
+    Preferences& reglages() { return app_; }
+    Preferences& reglagesSocle() { return socle_; }
+
+    // Redémarrage propre : les tâches `avantRedemarrage` (historique, journal...) s'exécutent d'abord.
+    void avantRedemarrage(Tache t);
+    void redemarrer(const char* raison, uint32_t delaiMs = 800);
+    bool redemarrageDemande() const { return redemarrageA_ != 0; }
+
+  private:
+    struct Planifiee {
+        int id;
+        uint32_t periode;  // 0 : une seule fois
+        uint32_t prochaine;
+        Tache t;
+    };
+    static const size_t MAX_TACHES = 24;
+    static const size_t MAX_AVANT = 6;
+
+    void sauverJournal();
+    void restaurerJournal();
+
+    Identite id_{};
+    Journal journal_;
+    Preferences app_, socle_;
+    uint16_t demarrage_ = 0;
+    const char* raison_ = "";
+    Planifiee taches_[MAX_TACHES]{};
+    size_t ntaches_ = 0;
+    int prochainId_ = 1;
+    Tache avant_[MAX_AVANT];
+    size_t navant_ = 0;
+    uint32_t redemarrageA_ = 0;
+    uint32_t journalSauve_ = 0, journalSauveMs_ = 0;
+    bool erreurRecente_ = false;
+};
+
+Noyau& noyau();
+
+}  // namespace socle

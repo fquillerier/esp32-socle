@@ -1,0 +1,12 @@
+{
+  "name": "esp32-socle",
+  "version": "0.1.0",
+  "description": "Socle commun des modules ESP32 (spa, radiateurs, ...) : réseau, application web, mise à jour en ligne, MQTT et Home Assistant, historique, journal.",
+  "keywords": ["esp32", "wifi", "ota", "mqtt", "home-assistant"],
+  "repository": {"type": "git", "url": "https://github.com/fquillerier/esp32-socle.git"},
+  "authors": [{"name": "fquillerier"}],
+  "license": "MIT",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "build": {"srcDir": "src", "includeDir": "src"}
+}

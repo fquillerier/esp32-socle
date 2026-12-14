@@ -1,0 +1,98 @@
+#include "journal.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "json.h"
+
+namespace socle {
+
+void copieUtf8(char* dst, size_t cap, const char* src) {
+    if (!cap) return;
+    size_t n = src ? strlen(src) : 0;
+    if (n >= cap) {
+        n = cap - 1;
+        // Recule jusqu'au début d'un caractère : un octet 10xxxxxx est une suite de caractère.
+        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;
+    }
+    if (n) memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
+void Journal::attacher(MemoireJournal* m) {
+    m_ = m;
+    if (!m_) return;
+    bool ok = m_->magie == JOURNAL_MAGIE;
+    // Contrôle de cohérence : la ligne la plus récente doit porter le numéro annoncé.
+    if (ok && m_->seq) ok = m_->lignes[m_->seq % JOURNAL_LIGNES].seq == m_->seq;
+    if (!ok) {
+        memset(m_, 0, sizeof(*m_));
+        m_->magie = JOURNAL_MAGIE;
+    }
+}
+
+uint32_t Journal::ajouter(char type, const char* texte, uint32_t epoch, uint32_t ms) {
+    if (!m_) return 0;
+    m_->seq++;
+    LigneJournal& l = m_->lignes[m_->seq % JOURNAL_LIGNES];
+    l.seq = m_->seq;
+    l.ms = ms;
+    l.epoch = epoch;
+    l.demarrage = demarrage_;
+    l.type = type;
+    copieUtf8(l.texte, sizeof(l.texte), texte);
+    return m_->seq;
+}
+
+const LigneJournal* Journal::ligne(uint32_t seq) const {
+    if (!m_ || !seq || seq > m_->seq || m_->seq - seq >= JOURNAL_LIGNES) return nullptr;
+    const LigneJournal& l = m_->lignes[seq % JOURNAL_LIGNES];
+    return l.seq == seq ? &l : nullptr;
+}
+
+std::string Journal::json(uint32_t depuis, size_t max) const {
+    std::string j = "[";
+    if (m_ && m_->seq > depuis) {
+        uint32_t premier = m_->seq - depuis > max ? m_->seq - (uint32_t)max + 1 : depuis + 1;
+        bool sep = false;
+        for (uint32_t s = premier; s <= m_->seq; s++) {
+            const LigneJournal* l = ligne(s);
+            if (!l) continue;
+            char tete[96];
+            snprintf(tete, sizeof(tete),
+                     "{\"n\":%lu,\"t\":\"%c\",\"e\":%lu,\"ms\":%lu,\"d\":%u,\"x\":", (unsigned long)l->seq,
+                     l->type > ' ' && l->type != '"' && l->type != '\\' ? l->type : '?', (unsigned long)l->epoch,
+                     (unsigned long)l->ms, (unsigned)l->demarrage);
+            if (sep) j += ",";
+            j += tete;
+            j += jsonTexte(l->texte);
+            j += "}";
+            sep = true;
+        }
+    }
+    return j + "]";
+}
+
+size_t Journal::copier(LigneJournal* sortie, size_t n) const {
+    if (!m_ || !m_->seq) return 0;
+    size_t k = 0;
+    uint32_t premier = m_->seq >= n ? m_->seq - (uint32_t)n + 1 : 1;
+    for (uint32_t s = premier; s <= m_->seq && k < n; s++) {
+        const LigneJournal* l = ligne(s);
+        if (l) sortie[k++] = *l;
+    }
+    return k;
+}
+
+void Journal::restaurer(const LigneJournal* lignes, size_t n) {
+    if (!m_) return;
+    memset(m_, 0, sizeof(*m_));
+    m_->magie = JOURNAL_MAGIE;
+    for (size_t i = 0; i < n; i++) {
+        if (!lignes[i].seq || lignes[i].seq <= m_->seq) continue;  // dans l'ordre, sans doublon
+        m_->seq = lignes[i].seq;
+        m_->lignes[m_->seq % JOURNAL_LIGNES] = lignes[i];
+    }
+}
+
+}  // namespace socle
