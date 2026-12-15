@@ -20,10 +20,10 @@ body.verrou #v-home button,body.verrou #v-home select,body.verrou #v-home input,
 body.verrou #v-home select,body.verrou #v-home input{pointer-events:none}
 body.verrou .tabs a:not([data-tab="home"]){opacity:.55}
 @media(max-width:600px){body.verrou .spaclk{display:none}}
-.cxov{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.4);display:none;align-items:flex-end;justify-content:center}
+.cxov{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.4);display:none;align-items:flex-start;justify-content:center;padding:max(24px,env(safe-area-inset-top)) 12px 0}
 .cxov.v{display:flex}
-.cx{background:var(--card);color:var(--text);width:100%;max-width:440px;border-radius:20px 20px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom))}
-@media(min-width:700px){.cxov{align-items:center}.cx{border-radius:20px}}
+.cx{background:var(--card);color:var(--text);width:100%;max-width:440px;border-radius:20px;padding:20px 18px 18px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+@media(min-width:700px){.cxov{align-items:center;padding-top:0}}
 .cx h3{margin:0 0 4px;font-size:18px}.cx .err{color:var(--hi);font-size:13px;min-height:18px;margin-top:6px}
 .banner{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:14px;display:none}
 .banner.show{display:block}
