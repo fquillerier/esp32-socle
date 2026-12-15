@@ -14,7 +14,7 @@
 <main id="main">
   <header>
     <h1 id="title">{{TITRE}}</h1>
-    <div class="conn"><span id="dot" class="dot"></span><span id="conn">Connexion…</span><span class="spaclk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="clk">--:--</span></span><button class="rfb" id="rfBtn" aria-label="Actualiser" title="Actualiser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
+    <div class="conn"><span id="dot" class="dot"></span><span id="conn">Connexion…</span><button class="lecture" id="cx-btn" title="Se connecter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Lecture seule</button><span class="spaclk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="clk">--:--</span></span><button class="rfb" id="rfBtn" aria-label="Actualiser" title="Actualiser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
   </header>
   <nav class="tabs" id="tabs" aria-label="Onglets">
   <a class="act" data-tab="home"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>Accueil</a>
@@ -127,11 +127,16 @@
     <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Sécurité</h2><span class="cst" id="se-st">—</span></div>
     <section class="card">
       <div class="label">Mot de passe de l'application</div>
-      <p class="small" style="margin:0 0 8px">Il protège l'application, ses réglages et la mise à jour. Le navigateur le demande une fois : utilisateur <b>admin</b>. Il ne figure jamais dans le code publié.</p>
+      <p class="small" style="margin:0 0 8px">Sans lui, l'accueil reste visible en lecture seule ; il est demandé pour toute modification et pour les autres onglets. Chaque appareil reste connecté tant qu'il sert au moins une fois tous les 10 jours (10 appareils au plus). Il ne figure jamais dans le code publié.</p>
       <label class="fld">Nouveau mot de passe (8 à 32 caractères)<input type="password" id="se-1" maxlength="32" autocomplete="new-password"></label>
       <label class="fld">Confirmez<input type="password" id="se-2" maxlength="32" autocomplete="new-password"></label>
       <button class="btn primary" id="se-ok">Enregistrer</button>
-      <p class="small">Il circule en clair sur le réseau local (pas de HTTPS sur le module) : n'ouvrez jamais le module directement sur Internet. Mot de passe oublié : réinstallation par câble USB en effaçant le module.</p>
+      <p class="small">Le changer déconnecte les autres appareils. Pas de HTTPS sur le module : n'ouvrez jamais le module directement sur Internet. Mot de passe oublié : réinstallation par câble USB en effaçant le module.</p>
+    </section>
+    <section class="card" id="se-sess">
+      <div class="label">Appareils connectés</div>
+      <p class="small" style="margin:0" id="se-n"></p>
+      <div class="btn2"><button class="btn" id="se-moi">Me déconnecter</button><button class="btn danger" id="se-tous">Déconnecter tous</button></div>
     </section>
   </section>
 
@@ -206,6 +211,14 @@
 
 
 <div id="toast" role="status"></div>
+<div class="cxov" id="cx-ov"><form class="cx" id="cx-form" autocomplete="on">
+  <h3>Connexion</h3>
+  <p class="small" style="margin:0 0 10px">Pour modifier les réglages ou ouvrir les autres onglets. Cet appareil reste connecté tant qu'il sert au moins une fois tous les 10 jours.</p>
+  <input type="text" name="username" value="admin" autocomplete="username" hidden>
+  <label class="fld">Mot de passe<input type="password" id="cx-mdp" autocomplete="current-password" maxlength="32"></label>
+  <div class="err" id="cx-err"></div>
+  <div class="btn2"><button type="button" class="btn" id="cx-non">Annuler</button><button type="submit" class="btn primary" id="cx-ok">Se connecter</button></div>
+</form></div>
 <script>
 /*SOCLE:SCRIPT*/
 </script>

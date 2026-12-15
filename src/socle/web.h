@@ -2,11 +2,16 @@
 // Serveur web du socle (port 80) : l'application compressée, l'API JSON, le mot de passe.
 //
 // Le mot de passe se choisit dans l'application (Plus › Sécurité), jamais dans le code : tant qu'il n'est pas
-// défini, tout est ouvert (premier réglage). Une fois défini, le navigateur le demande (utilisateur "admin")
-// pour l'application, l'API et la mise à jour.
+// défini, tout est ouvert (premier réglage). Une fois défini :
+//  - la page et les routes publiques (lecture de l'accueil) restent ouvertes ;
+//  - le reste demande une session : POST /api/connexion?mdp= renvoie un jeton aléatoire dans un cookie
+//    (HttpOnly, SameSite=Strict). Le module garde l'empreinte des jetons (10 appareils), même après un
+//    redémarrage ; un jeton inutilisé 10 jours expire. Sans session : 401 JSON (pas de fenêtre du navigateur).
+//  - 5 mauvais mots de passe bloquent la connexion 1 minute ; changer le mot de passe déconnecte les autres.
 //
 // Routes du socle : GET /api/journal?depuis=, POST /api/journal/note?x=, POST /api/securite?mdp=,
-// POST /api/redemarrer. Chaque appareil ajoute les siennes avec route().
+// POST /api/connexion?mdp=, POST /api/deconnexion, POST /api/deconnexion/tous, POST /api/redemarrer.
+// Chaque appareil ajoute les siennes avec route().
 
 #include <Arduino.h>
 #include <WebServer.h>
@@ -26,8 +31,8 @@ class Web {
     bool demarre() const { return serveur_ != nullptr; }
     void boucle();
 
-    // Ajoute une route ; `protegee` : soumise au mot de passe s'il est défini. Les routes ajoutées avant le
-    // démarrage sont gardées et installées au démarrage.
+    // Ajoute une route ; `protegee` : demande une session si le mot de passe est défini (sinon publique). Les routes
+    // ajoutées avant le démarrage sont gardées et installées au démarrage.
     void route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool protegee = true);
     // Route d'envoi de fichier (multipart) : `envoi` reçoit les morceaux, `fin` répond. Toujours protégée : sans
     // le mot de passe, les morceaux sont ignorés.
@@ -65,6 +70,9 @@ class Web {
     // Mot de passe
     bool motDePasseDefini() const { return mdp_.length() > 0; }
     bool definirMotDePasse(const String& mdp);
+    // Vrai si la requête en cours a une session valide (ou s'il n'y a pas de mot de passe).
+    bool connecte();
+    int sessions() const;
 
   private:
     struct Route {
@@ -75,6 +83,21 @@ class Web {
         GestionnaireEnvoi envoi;
     };
     bool autorise();
+    // Sessions : empreinte SHA-256 (16 premiers octets) du jeton et dernière utilisation (epoch, 0 : inconnue).
+    struct Session {
+        uint8_t h[16];
+        uint32_t vu;
+    };
+    static const int NSESSIONS = 10;
+    static const uint32_t INACTIVITE = 10 * 86400;
+    int chercherSession();   // index de la session du cookie, -1 sinon
+    String ouvrirSession();  // nouveau jeton (remplace la plus ancienne si plein)
+    void enregistrerSessions();
+    void cookie(const String& jeton, uint32_t duree);
+    Session sessions_[NSESSIONS] = {};
+    uint32_t sessionsEcritesA_ = 0;
+    uint8_t echecs_ = 0;
+    uint32_t bloqueJusqua_ = 0;  // millis
     // Action (POST) : seulement depuis l'application (en-tête X-Socle), jamais depuis la page d'un autre site.
     bool depuisApplication();
     void installer(const Route& r);

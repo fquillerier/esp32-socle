@@ -1,5 +1,8 @@
 #include "web.h"
 
+#include <esp_random.h>
+#include <mbedtls/sha256.h>
+
 #include "journal.h"
 #include "json.h"
 #include "noyau.h"
@@ -10,14 +13,25 @@ namespace socle {
 static Web g_web;
 Web& web() { return g_web; }
 
-static const char* UTILISATEUR = "admin";
+static void empreinte(const String& jeton, uint8_t sortie[16]) {
+    uint8_t h[32];
+    mbedtls_sha256((const unsigned char*)jeton.c_str(), jeton.length(), h, 0);
+    memcpy(sortie, h, 16);
+}
+
+static bool vide(const uint8_t h[16]) {
+    for (int i = 0; i < 16; i++)
+        if (h[i]) return false;
+    return true;
+}
 
 void Web::demarrer(uint16_t port) {
     if (serveur_) return;
     mdp_ = noyau().reglagesSocle().getString("mdp", "");
+    noyau().reglagesSocle().getBytes("sessions", sessions_, sizeof(sessions_));
     serveur_ = new WebServer(port);
-    static const char* ENTETES[] = {"X-Socle"};
-    serveur_->collectHeaders(ENTETES, 1);
+    static const char* ENTETES[] = {"X-Socle", "Cookie"};
+    serveur_->collectHeaders(ENTETES, 2);
 
     route("/api/journal", HTTP_GET, [this] {
         uint32_t depuis = a("depuis") ? strtoul(arg("depuis").c_str(), nullptr, 10) : 0;
@@ -31,6 +45,55 @@ void Web::demarrer(uint16_t port) {
     });
     route("/api/securite", HTTP_POST, [this] {
         if (!definirMotDePasse(arg("mdp"))) return erreur(t("err.mdp_longueur"));
+        // Les autres appareils sont déconnectés ; celui-ci reste connecté.
+        memset(sessions_, 0, sizeof(sessions_));
+        cookie(ouvrirSession(), INACTIVITE);
+        ok();
+    });
+    route(
+        "/api/connexion", HTTP_POST,
+        [this] {
+            if (!motDePasseDefini()) return ok();
+            if (bloqueJusqua_ && (int32_t)(millis() - bloqueJusqua_) < 0)
+                return erreur("trop d'essais : réessayez dans une minute");
+            String m = arg("mdp");
+            // Comparaison en temps constant (pas d'indice sur la longueur commune).
+            uint8_t d = m.length() != mdp_.length();
+            for (size_t i = 0; i < m.length(); i++) d |= (uint8_t)m[i] ^ (uint8_t)mdp_[i % mdp_.length()];
+            if (d) {
+                if (++echecs_ >= 5) {
+                    echecs_ = 0;
+                    bloqueJusqua_ = millis() + 60000;
+                    if (!bloqueJusqua_) bloqueJusqua_ = 1;
+                    noyau().journal('W', "Connexion bloquée 1 min après 5 mauvais mots de passe (%s)",
+                                    serveur_->client().remoteIP().toString().c_str());
+                }
+                return erreur("mot de passe incorrect");
+            }
+            echecs_ = 0;
+            bloqueJusqua_ = 0;
+            cookie(ouvrirSession(), INACTIVITE);
+            noyau().journal('S', "Connexion d'un appareil (%s)", serveur_->client().remoteIP().toString().c_str());
+            ok();
+        },
+        false);
+    route(
+        "/api/deconnexion", HTTP_POST,
+        [this] {
+            int i = chercherSession();
+            if (i >= 0) {
+                memset(&sessions_[i], 0, sizeof(Session));
+                enregistrerSessions();
+            }
+            cookie("", 0);
+            ok();
+        },
+        false);
+    route("/api/deconnexion/tous", HTTP_POST, [this] {
+        memset(sessions_, 0, sizeof(sessions_));
+        enregistrerSessions();
+        cookie("", 0);
+        noyau().journal('S', "Tous les appareils ont été déconnectés");
         ok();
     });
     route("/api/redemarrer", HTTP_POST, [this] {
@@ -41,7 +104,6 @@ void Web::demarrer(uint16_t port) {
     for (size_t i = 0; i < nroutes_; i++) installer(routes_[i]);
     serveur_->onNotFound([this] {
         // Toute autre adresse : l'application (elle gère sa navigation elle-même).
-        if (!autorise()) return;
         if (app_) {
             serveur_->sendHeader("Content-Encoding", "gzip");
             serveur_->sendHeader("Cache-Control", "no-cache");
@@ -89,9 +151,7 @@ void Web::installer(const Route& r) {
             [this, e] {
                 HTTPUpload& u = serveur_->upload();
                 static bool permis = false;
-                if (u.status == UPLOAD_FILE_START)
-                    permis = (!motDePasseDefini() || serveur_->authenticate(UTILISATEUR, mdp_.c_str())) &&
-                             serveur_->hasHeader("X-Socle");
+                if (u.status == UPLOAD_FILE_START) permis = connecte() && serveur_->hasHeader("X-Socle");
                 if (permis) e(u);
             });
         return;
@@ -110,9 +170,81 @@ void Web::application(const uint8_t* gz, size_t taille) {
 }
 
 bool Web::autorise() {
-    if (!motDePasseDefini() || serveur_->authenticate(UTILISATEUR, mdp_.c_str())) return true;
-    serveur_->requestAuthentication(BASIC_AUTH, "Module", t("err.auth"));
+    if (connecte()) return true;
+    serveur_->sendHeader("Cache-Control", "no-store");
+    serveur_->send(401, "application/json", "{\"ok\":false,\"connexion\":true,\"error\":\"connexion nécessaire\"}");
     return false;
+}
+
+bool Web::connecte() {
+    if (!motDePasseDefini()) return true;
+    int i = chercherSession();
+    if (i < 0) return false;
+    uint32_t e = noyau().epoch();
+    if (e) {
+        Session& s = sessions_[i];
+        if (s.vu && e > s.vu + INACTIVITE) {  // 10 jours sans servir : expirée
+            memset(&s, 0, sizeof(s));
+            enregistrerSessions();
+            return false;
+        }
+        // Prolongée à chaque usage ; écrite en mémoire flash au plus une fois par heure (usure).
+        if (!s.vu || e > s.vu + 3600) {
+            s.vu = e;
+            enregistrerSessions();
+            String c = serveur_->header("Cookie");
+            int p = c.indexOf("socle=");
+            if (p >= 0) cookie(c.substring(p + 6, p + 6 + 32), INACTIVITE);
+        }
+    }
+    return true;
+}
+
+int Web::chercherSession() {
+    String c = serveur_->header("Cookie");
+    int p = c.indexOf("socle=");
+    if (p < 0) return -1;
+    String jeton = c.substring(p + 6, p + 6 + 32);
+    if (jeton.length() != 32) return -1;
+    uint8_t h[16];
+    empreinte(jeton, h);
+    for (int i = 0; i < NSESSIONS; i++)
+        if (!vide(sessions_[i].h) && memcmp(sessions_[i].h, h, 16) == 0) return i;
+    return -1;
+}
+
+String Web::ouvrirSession() {
+    uint8_t alea[16];
+    esp_fill_random(alea, sizeof(alea));
+    char hex[33];
+    for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", alea[i]);
+    String jeton(hex);
+    // Une place libre, sinon la session la moins récemment utilisée.
+    int k = 0;
+    for (int i = 0; i < NSESSIONS; i++) {
+        if (vide(sessions_[i].h)) {
+            k = i;
+            break;
+        }
+        if (sessions_[i].vu < sessions_[k].vu) k = i;
+    }
+    empreinte(jeton, sessions_[k].h);
+    sessions_[k].vu = noyau().epoch();
+    enregistrerSessions();
+    return jeton;
+}
+
+int Web::sessions() const {
+    int n = 0;
+    for (int i = 0; i < NSESSIONS; i++) n += !vide(sessions_[i].h);
+    return n;
+}
+
+void Web::enregistrerSessions() { noyau().reglagesSocle().putBytes("sessions", sessions_, sizeof(sessions_)); }
+
+void Web::cookie(const String& jeton, uint32_t duree) {
+    serveur_->sendHeader("Set-Cookie",
+                         "socle=" + jeton + "; Max-Age=" + String(duree) + "; Path=/; HttpOnly; SameSite=Strict");
 }
 
 bool Web::depuisApplication() {

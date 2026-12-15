@@ -18,7 +18,7 @@ Sauvegarde& sauvegarde() {
 
 static const char* const ESPACES[] = {"socle", "app"};
 // Jamais sauvegardés : secrets, données et compteurs du socle.
-static const char* const EXCLUES_SOCLE[] = {"mdp", "mq_mdp", "journal", "demarrages"};
+static const char* const EXCLUES_SOCLE[] = {"mdp", "mq_mdp", "journal", "demarrages", "sessions"};
 
 bool Sauvegarde::exclue(const char* espace, const char* cle) const {
     if (strcmp(espace, "socle") == 0) {

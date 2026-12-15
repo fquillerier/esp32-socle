@@ -27,6 +27,7 @@ async function api(chemin, opt) {
   const o = Object.assign({cache: "no-store"}, opt || {});
   o.headers = Object.assign({"X-Socle": "1"}, o.headers || {});
   const r = await fetch(chemin, o);
+  if (r.status === 401) { SOCLE.connecte = false; majVerrou(); connexion(); throw new Error(401); }
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
@@ -40,6 +41,48 @@ async function post(chemin, params, okMsg) {
     return true;
   } catch (e) { toast("Module injoignable"); return false; }
 }
+
+// ---------- connexion : sans session, l'accueil est en lecture seule ; toute action ou autre onglet la demande.
+SOCLE.connecte = true;
+function verrouille() { return !SOCLE.demo ? !!(SOCLE.module && SOCLE.module.auth && !SOCLE.connecte) : !!(SOCLE._d && SOCLE._d.auth && !SOCLE._d.cx); }
+function majVerrou() {
+  const v = verrouille();
+  document.body.classList.toggle("verrou", v);
+  if (v && SOCLE.vue !== "home") show("home");
+}
+let CX_REPRISE = null;
+function connexion(reprise) {
+  CX_REPRISE = reprise || null;
+  $("cx-err").textContent = ""; $("cx-mdp").value = "";
+  $("cx-ov").classList.add("v"); setTimeout(() => $("cx-mdp").focus(), 50);
+}
+function fermerConnexion() { $("cx-ov").classList.remove("v"); CX_REPRISE = null; }
+$("cx-btn").onclick = () => connexion();
+$("cx-non").onclick = fermerConnexion;
+$("cx-ov").addEventListener("click", e => { if (e.target === $("cx-ov")) fermerConnexion(); });
+$("cx-form").onsubmit = async e => {
+  e.preventDefault();
+  const m = $("cx-mdp").value; if (!m) return;
+  $("cx-ok").disabled = true;
+  try {
+    let r;
+    if (SOCLE.demo) { r = m === "demo1234" ? {ok: true} : {ok: false, error: "mot de passe incorrect (démo : demo1234)"}; if (r.ok) SOCLE._d.cx = true; }
+    else r = await api("/api/connexion?mdp=" + encodeURIComponent(m), {method: "POST"});
+    if (r.ok === false) { $("cx-err").textContent = r.error[0].toUpperCase() + r.error.slice(1) + "."; return; }
+    SOCLE.connecte = true; const k = CX_REPRISE; $("cx-ov").classList.remove("v"); CX_REPRISE = null;
+    majVerrou(); await chargerModule(); toast("Connecté pour 10 jours");
+    if (k) k.click();
+  } catch (x) { $("cx-err").textContent = "Module injoignable."; }
+  finally { $("cx-ok").disabled = false; }
+};
+// Clic sur un élément actif alors que l'appareil n'est pas connecté : on demande le mot de passe, puis on reprend le
+// clic. Seuls l'onglet Accueil, l'actualisation et la fenêtre de connexion restent libres.
+window.addEventListener("click", e => {
+  if (!verrouille()) return;
+  const t = e.target.closest("a,button,input,select,label,summary,[data-go],[data-tab],[data-room],[data-p],[data-m],[data-edit],.tile,.mini,.dev,[role=button],[onclick]");
+  if (!t || t.closest("#cx-ov,#cx-btn,#rfBtn,.tabs a[data-tab=home]")) return;
+  e.preventDefault(); e.stopPropagation(); connexion(t);
+}, true);
 
 // ---------- thème
 function appliquerTheme() {
@@ -72,6 +115,8 @@ $("rfBtn").onclick = () => location.reload();
 // ---------- état du module (en-tête, menu Plus, État du module)
 async function chargerModule() {
   try { SOCLE.module = await api("/api/module"); SOCLE.enLigne = true; } catch (e) { SOCLE.enLigne = false; }
+  if (SOCLE.module && !SOCLE.demo) SOCLE.connecte = SOCLE.module.connecte !== false;
+  majVerrou();
   afficherModule();
 }
 function afficherModule() {
@@ -89,6 +134,7 @@ function afficherModule() {
   $("p-reseau").textContent = m.wifi && m.wifi.ssid ? m.wifi.ssid : "non connecté";
   $("p-ha").textContent = !m.mqtt || !m.mqtt.actif ? "Désactivé" : m.mqtt.connecte ? "Connecté" : "Non connecté";
   $("p-secu").textContent = m.auth ? "Mot de passe défini" : "À définir";
+  $("se-sess").hidden = !m.auth; $("se-n").textContent = plural(m.sessions || 0, "appareil") + " connecté" + ((m.sessions || 0) > 1 ? "s" : "") + " (10 au plus ; inutilisé 10 jours : déconnecté).";
   $("se-st").textContent = m.auth ? "Défini" : "Aucun"; $("se-st").className = "cst" + (m.auth ? " ok" : "");
   $("p-dep").textContent = depOuvert() ? "ouvert" : "🔒";
   $("mo-ver").textContent = m.version + (m.variante === "leger" ? " (légère)" : "");
@@ -306,8 +352,10 @@ $("se-ok").onclick = async () => {
   const a = $("se-1").value, b = $("se-2").value;
   if (a.length < 8) { toast("8 caractères au minimum"); return; }
   if (a !== b) { toast("Les deux mots de passe diffèrent"); return; }
-  if (await post("/api/securite", {mdp: a}, "Enregistré : le navigateur va le demander (utilisateur admin)")) { $("se-1").value = $("se-2").value = ""; chargerModule(); }
+  if (await post("/api/securite", {mdp: a}, "Enregistré : les autres appareils devront se reconnecter")) { $("se-1").value = $("se-2").value = ""; chargerModule(); }
 };
+$("se-moi").onclick = async () => { if (await post("/api/deconnexion", null, "Ce téléphone est déconnecté")) { SOCLE.connecte = false; if (SOCLE._d) SOCLE._d.cx = false; chargerModule(); } };
+$("se-tous").onclick = async () => { if (confirm("Déconnecter tous les appareils, celui-ci compris ? Chacun devra retaper le mot de passe.") && await post("/api/deconnexion/tous", null, "Tous les appareils sont déconnectés")) { SOCLE.connecte = false; if (SOCLE._d) SOCLE._d.cx = false; chargerModule(); } };
 
 // ---------- journal
 let JOURNAL = [];
@@ -336,11 +384,11 @@ $("dep-ferme").onclick = () => { try { sessionStorage.removeItem("depok"); } cat
 // ---------- démo (?demo) : un module fictif, pour voir l'application sans module
 function demoApi(chemin, opt) {
   const [p, qs] = chemin.split("?"), q = new URLSearchParams(qs || "");
-  const D = SOCLE._d || (SOCLE._d = {auto: true, mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: false, me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954", mqtt: true, t: 8.4, code: 3, jour: false, libelle: "Couvert", a: Math.round(Date.now() / 1000) - 600, erreur: ""}});
+  const D = SOCLE._d || (SOCLE._d = {auto: true, mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: /[?&]verrou\b/.test(location.search), me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954", mqtt: true, t: 8.4, code: 3, jour: false, libelle: "Couvert", a: Math.round(Date.now() / 1000) - 600, erreur: ""}});
   const now = Math.round(Date.now() / 1000);
   if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
   const R = {
-    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, auth: D.auth, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}, meteo: D.me},
+    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}, meteo: D.me},
     "/api/meteo": D.me,
     "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, auto: D.auto, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
     "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
@@ -350,7 +398,7 @@ function demoApi(chemin, opt) {
   };
   if (opt && opt.method === "POST") {
     if (p === "/api/maj/auto") D.auto = q.get("on") === "1";
-    if (p === "/api/securite") D.auth = true;
+    if (p === "/api/securite") { D.auth = true; D.cx = true; }
     if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon"), mqtt: q.get("mqtt") === "1"});
     return Promise.resolve({ok: true});
   }

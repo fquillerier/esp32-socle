@@ -22,24 +22,30 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
     g_titre = noyau().reglagesSocle().getString("titre", id.titre);
     Web& w = web();
     w.application(appGz, appTaille);
-    w.route("/api/module", HTTP_GET, [&w] {
-        const Identite& i = noyau().identite();
-        std::string j =
-            "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
-            ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte(i.legere ? "leger" : "complet") +
-            ",\"point_acces\":" + jsonTexte(i.pointAcces) +
-            ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
-            ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
-            ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
-            ",\"tas\":" + std::to_string(ESP.getFreeHeap()) + ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
-            ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
-            ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
-            ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
-            ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
-            ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
-            ",\"meteo\":" + meteo().jsonEtat() + "}";
-        w.json(j);
-    });
+    // Public : l'accueil en lecture seule en a besoin (titre, mot de passe défini, session, météo).
+    w.route(
+        "/api/module", HTTP_GET,
+        [&w] {
+            const Identite& i = noyau().identite();
+            std::string j =
+                "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
+                ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte(i.legere ? "leger" : "complet") +
+                ",\"point_acces\":" + jsonTexte(i.pointAcces) +
+                ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
+                ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
+                ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
+                ",\"tas\":" + std::to_string(ESP.getFreeHeap()) +
+                ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
+                ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
+                ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
+                ",\"connecte\":" + jsonBool(w.connecte()) + ",\"sessions\":" + std::to_string(w.sessions()) +
+                ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
+                ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
+                ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
+                ",\"meteo\":" + meteo().jsonEtat() + "}";
+            w.json(j);
+        },
+        false);
     w.route("/api/titre", HTTP_POST, [&w] {
         String t = w.arg("t");
         t.trim();
