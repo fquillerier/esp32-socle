@@ -9,6 +9,8 @@
 #include "socle/json.h"
 #include "socle/maj.h"
 #include "socle/meteo.h"
+#include "socle/sauvegarde.h"
+#include "socle/surveillance.h"
 #include "socle/mqtt.h"
 #include "socle/noyau.h"
 #include "socle/reseau.h"
