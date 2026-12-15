@@ -7,6 +7,8 @@
 #include "meteo.h"
 #include "mqtt.h"
 #include "reseau.h"
+#include "sauvegarde.h"
+#include "surveillance.h"
 #include "web.h"
 
 namespace socle {
@@ -49,6 +51,7 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
     maj().demarrer(versionMin);
     mqtt().demarrer();
     meteo().demarrer();
+    sauvegarde().demarrer();
     reseau().demarrer();
 }
 
@@ -59,6 +62,7 @@ void boucle() {
     maj().boucle();
     mqtt().boucle();
     meteo().boucle();
+    surveillance().boucle();
 }
 
 }  // namespace socle

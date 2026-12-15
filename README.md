@@ -15,6 +15,9 @@ socle fournit le reste, identique partout :
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
 | Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées | ✅ 0.5 |
 | Météo | température extérieure relevée par le module (Open-Meteo, 30 min), accueil, historique, Home Assistant | ✅ 0.7 |
+| Sécurité | actions (POST) acceptées seulement depuis l'application (en-tête X-Socle, contre les pages piégées), versions signées (ECDSA P-256) vérifiées avant installation | ✅ 0.9 |
+| Surveillance | contrôle du réseau toutes les 15 min (connexion libre, ping de la box), redémarrage après 30 min sans réseau (repris du spa) | ✅ 0.9 |
+| Sauvegarde | export et restauration des paramètres (fichier texte), sans historique, journal ni mots de passe | ✅ 0.9 |
 | Interface | style du spa, en-tête, menu Plus, pages communes, dépannage protégé (0000), outil d'assemblage | ✅ 0.6 |
 
 ## Utilisation (PlatformIO)
@@ -50,3 +53,15 @@ python3 outils/assembler.py --socle web --appareil examples/minimal/web/appareil
 ```
 
 `build/index.html?demo` s'ouvre dans un navigateur sans module (données fictives).
+
+## Versions signées
+
+Si l'appareil donne une clé publique (`Identite::clePublique`, PEM ECDSA P-256), la mise à jour en ligne exige
+dans le manifeste, pour chaque variante, `"sig"` : la signature DER, en hexadécimal, du fichier :
+
+```sh
+openssl dgst -sha256 -sign cle_privee.pem -out f.sig firmware.bin && xxd -p f.sig | tr -d '\n'
+```
+
+La clé privée reste dans les secrets GitHub du dépôt de l'appareil ; l'envoi d'un fichier depuis l'application
+(protégé par le mot de passe) reste possible sans signature.

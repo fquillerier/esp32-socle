@@ -18,6 +18,9 @@ struct Identite {
     const char* depot;       // dépôt GitHub des versions, "fquillerier/lvi-radiateurs"
     const char* pointAcces;  // point d'accès de première configuration, "LVI-Radiateurs"
     bool legere;             // firmware léger (page de secours, pilotage par Home Assistant)
+    // Clé publique (PEM, ECDSA P-256) des versions publiées : la mise à jour en ligne refuse tout fichier qui
+    // n'est pas signé par la CI de l'appareil. nullptr : signature non exigée (seulement l'empreinte SHA-256).
+    const char* clePublique;
 };
 
 // Fuseau horaire de la France (heure d'été européenne).

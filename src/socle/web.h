@@ -11,6 +11,7 @@
 #include <Arduino.h>
 #include <WebServer.h>
 
+#include <cstring>
 #include <functional>
 #include <string>
 
@@ -37,6 +38,24 @@ class Web {
 
     // Réponses
     void json(const std::string& corps, int code = 200);
+    // Réponse JSON envoyée par morceaux de 1 Ko pendant qu'on l'écrit (pas de grosse chaîne en mémoire).
+    class Flux {
+      public:
+        explicit Flux(WebServer* s);
+        ~Flux() { fin(); }
+        Flux& operator+=(const std::string& t) { return ajouter(t.data(), t.size()); }
+        Flux& operator+=(const char* t) { return ajouter(t, strlen(t)); }
+        Flux& operator+=(char c) { return ajouter(&c, 1); }
+        void fin();
+
+      private:
+        Flux& ajouter(const char* t, size_t n);
+        WebServer* s_;
+        std::string tampon_;
+        bool fini_ = false;
+    };
+    // À utiliser dans un gestionnaire : web().fluxJson([](Web::Flux& j) { j += "{..."; });
+    void fluxJson(const std::function<void(Flux&)>& ecrire);
     void ok();
     void erreur(const char* message);  // {"ok":false,"error":"..."} (code 200 : l'application lit le message)
     String arg(const char* nom);
@@ -56,6 +75,8 @@ class Web {
         GestionnaireEnvoi envoi;
     };
     bool autorise();
+    // Action (POST) : seulement depuis l'application (en-tête X-Socle), jamais depuis la page d'un autre site.
+    bool depuisApplication();
     void installer(const Route& r);
 
     WebServer* serveur_ = nullptr;

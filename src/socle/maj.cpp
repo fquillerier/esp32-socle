@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #include <Update.h>
 #include <WiFiClientSecure.h>
+#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 
 #include "https.h"
@@ -20,6 +21,22 @@ Maj& maj() { return g_maj; }
 
 static const uint32_t VERIF_MS = 6UL * 3600UL * 1000UL;  // toutes les 6 h
 static const uint32_t VERIF_ATTENTE_MS = 180000UL;       // pas avant 3 min après le démarrage
+
+// Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
+static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
+    const char* cle = noyau().identite().clePublique;
+    if (!cle) return true;  // appareil sans clé : l'empreinte seule
+    size_t n = sigHex.length() / 2;
+    if (n < 8 || n > 80 || sigHex.length() % 2) return false;
+    uint8_t sig[80];
+    for (size_t i = 0; i < n; i++) sig[i] = (uint8_t)strtoul(sigHex.substring(2 * i, 2 * i + 2).c_str(), nullptr, 16);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    bool ok = mbedtls_pk_parse_public_key(&pk, (const unsigned char*)cle, strlen(cle) + 1) == 0 &&
+              mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, empreinte, 32, sig, n) == 0;
+    mbedtls_pk_free(&pk);
+    return ok;
+}
 
 static String prefixe() { return "https://github.com/" + String(noyau().identite().depot) + "/releases/download/"; }
 static const char* variante() { return noyau().identite().legere ? "leger" : "complet"; }
@@ -56,6 +73,7 @@ void Maj::executer(void*) {
         m.url_ = jsonLireTexte(doc, variante(), "url").c_str();
         m.sha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
         m.sha_.toLowerCase();
+        m.sig_ = jsonLireTexte(doc, variante(), "sig").c_str();
         if (!m.url_.startsWith(prefixe() + "v" + m.ver_ + "/") || m.url_.indexOf("..") >= 0 || m.sha_.length() != 64) {
             m.echec("manifeste de la version " + m.ver_ + " invalide");
             m.tache_ = nullptr;
@@ -142,6 +160,11 @@ void Maj::executer(void*) {
             m.echec(t("maj.empreinte"));
             break;
         }
+        if (!signatureValide(empreinte, m.sig_)) {
+            Update.abort();
+            m.echec("signature absente ou fausse : ce fichier n'a pas été publié par le dépôt de l'appareil");
+            break;
+        }
         if (!Update.end(true)) {
             m.echec(String("vérification échouée (") + Update.errorString() + ")");
             break;
@@ -179,8 +202,11 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     int cmp = compareVersions(ver.c_str(), actuelle);
     if (cmp <= 0 && !force) return "pas plus récente";
     if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
-    url_ = url;
-    sha_ = sha;
+    // Avec une clé de signature, l'adresse, l'empreinte et la signature viennent toujours du manifeste.
+    bool signe = noyau().identite().clePublique != nullptr;
+    url_ = signe ? String() : url;
+    sha_ = signe ? String() : sha;
+    sig_ = "";
     ver_ = ver;
     strlcpy(etat_, "telechargement", sizeof(etat_));
     pct_ = 0;

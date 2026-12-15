@@ -49,7 +49,7 @@ class Maj {
     void* tache_ = nullptr;
     volatile int pct_ = -1;
     char etat_[240] = "";  // "", "telechargement", "erreur: ...", "fait"
-    String url_, sha_, ver_;
+    String url_, sha_, ver_, sig_;
     bool auto_ = true;
     bool aVerifier_ = true;
     uint32_t verifierMs_ = 0;

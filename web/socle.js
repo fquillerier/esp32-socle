@@ -23,7 +23,10 @@ const SOCLE = {
 // ---------- API
 async function api(chemin, opt) {
   if (SOCLE.demo) return demoApi(chemin, opt);
-  const r = await fetch(chemin, Object.assign({cache: "no-store"}, opt || {}));
+  // En-tête X-Socle : le module refuse toute action (POST) qui ne vient pas de l'application (protection CSRF).
+  const o = Object.assign({cache: "no-store"}, opt || {});
+  o.headers = Object.assign({"X-Socle": "1"}, o.headers || {});
+  const r = await fetch(chemin, o);
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
@@ -169,7 +172,7 @@ $("u-send").onclick = () => {
   x.upload.onprogress = e => { if (e.lengthComputable) $("u-filei").style.width = Math.round(e.loaded / e.total * 100) + "%"; };
   x.onload = () => { let ok = false; try { ok = JSON.parse(x.responseText).ok; } catch (e) {} $("u-sendst").textContent = ok ? "Installé : le module redémarre…" : "Refusé (" + x.status + ")"; if (ok) setTimeout(() => location.reload(), 15000); };
   x.onerror = () => { $("u-sendst").textContent = "Échec de l'envoi"; };
-  $("u-sendst").textContent = "Envoi…"; $("u-send").disabled = true; x.open("POST", "/update"); x.send(fd);
+  $("u-sendst").textContent = "Envoi…"; $("u-send").disabled = true; x.open("POST", "/update"); x.setRequestHeader("X-Socle", "1"); x.send(fd);
 };
 
 // ---------- réseau Wi-Fi
@@ -283,6 +286,19 @@ $("me-ok").onclick = async () => {
   if ($("me-actif").checked && !c) { toast("Choisissez d'abord une ville"); return; }
   if (await post("/api/meteo", {actif: $("me-actif").checked ? 1 : 0, ville: c ? c.ville : "", lat: c ? c.lat : "", lon: c ? c.lon : "", mqtt: $("me-mqtt").checked ? 1 : 0}, "Enregistré"))
     setTimeout(() => { chargerMeteo(); chargerModule(); }, 4000);
+};
+
+// ---------- sauvegarde des paramètres
+$("sv-imp").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  const t = await f.text();
+  if (!t.startsWith("# socle-reglages ")) { toast("Ce fichier n'est pas une sauvegarde de paramètres"); return; }
+  if (!confirm("Remplacer les paramètres du module par ceux de ce fichier ? Le module redémarre ensuite.")) return;
+  try {
+    const r = await api("/api/reglages/import", {method: "POST", headers: {"Content-Type": "text/plain"}, body: t});
+    if (r.ok === false) { toast(r.error || "refusé"); return; }
+    toast(r.n + " réglages restaurés : le module redémarre…"); setTimeout(() => location.reload(), 15000);
+  } catch (err) { toast("Envoi impossible"); }
 };
 
 // ---------- sécurité

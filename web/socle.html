@@ -171,6 +171,11 @@
       <div class="bar"><i id="mo-mem" style="width:0"></i></div>
       <div class="small" id="mo-memtxt" style="margin-top:6px">—</div>
     </section>
+    <section class="card">
+      <div class="label">Sauvegarde des paramètres</div>
+      <p class="note" style="margin:0 0 10px">Un fichier avec tous les réglages, à renvoyer après une réinstallation par USB ou sur un module neuf. Paramètres seulement : ni l'historique, ni le journal, ni les mots de passe.</p>
+      <div class="row"><a class="btn" id="sv-exp" href="/api/reglages/export" download>Télécharger</a><label class="btn" style="margin:0">Restaurer un fichier<input type="file" id="sv-imp" accept=".txt,text/plain" hidden></label></div>
+    </section>
     <section class="card"><button class="btn danger wide" id="mo-reboot" style="margin-top:0">Redémarrer le module</button></section>
   </section>
 
