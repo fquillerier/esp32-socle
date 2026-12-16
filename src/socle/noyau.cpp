@@ -47,6 +47,7 @@ void Noyau::demarrer(const Identite& id) {
     socle_.begin("socle", false);
     app_.begin("app", false);
     demarrage_ = socle_.getUShort("demarrages", 0) + 1;
+    econome_ = socle_.getBool("econome", false);
     socle_.putUShort("demarrages", demarrage_);
     esp_reset_reason_t r = esp_reset_reason();
     raison_ = texteRaison(r);
@@ -157,6 +158,15 @@ void Noyau::redemarrer(const char* raison, uint32_t delaiMs) {
     journal('S', "Redémarrage : %s", raison);
     redemarrageA_ = millis() + delaiMs;
     if (!redemarrageA_) redemarrageA_ = 1;
+}
+
+void Noyau::definirEconome(bool on) {
+    if (on == econome_) return;
+    econome_ = on;
+    socle_.putBool("econome", on);
+    journal('S', on ? "Mode économe activé : ni historique, ni écoute radio, météo à l'ouverture de l'accueil"
+                    : "Mode économe désactivé");
+    for (auto& f : economeCb_) f(on);
 }
 
 void Noyau::sauverJournal() {

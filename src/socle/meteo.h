@@ -29,6 +29,8 @@ class Meteo {
     uint32_t releveA() const { return releveA_; }  // epoch du dernier relevé réussi
     std::string jsonEtat() const;
     void actualiser() { prochain_ = 0; }
+    // Mode économe : relevé demandé par l'ouverture de l'accueil, au plus un toutes les 15 min.
+    void demander();
 
   private:
     void routes();
@@ -39,7 +41,8 @@ class Meteo {
     String ville_, lat_, lon_;
     MeteoActuelle m_;
     uint32_t releveA_ = 0, releveMs_ = 0, prochain_ = 0;
-    volatile bool enCours_ = false, nouveau_ = false;
+    volatile bool enCours_ = false, nouveau_ = false, demande_ = false;
+    uint32_t demandeMs_ = 0;
     bool aReleve_ = false;
     char erreur_[200] = "";
     String url_;  // préparée avant la tâche (les réglages peuvent changer pendant)

@@ -6,6 +6,7 @@
 #include <Preferences.h>
 
 #include <functional>
+#include <vector>
 
 #include "journal.h"
 
@@ -64,7 +65,16 @@ class Noyau {
     void redemarrer(const char* raison, uint32_t delaiMs = 800);
     bool redemarrageDemande() const { return redemarrageA_ != 0; }
 
+    // Mode économe (Plus › Module) : pour un module piloté par Home Assistant. Le socle ne relève plus la météo
+    // toutes les 30 min (seulement à l'ouverture de l'accueil) ; l'appareil coupe ce qui ne sert qu'à l'application
+    // (historique, écoute radio…) dans son rappel.
+    bool econome() const { return econome_; }
+    void definirEconome(bool on);
+    void quandEconome(std::function<void(bool)> f) { economeCb_.push_back(f); }
+
   private:
+    bool econome_ = false;
+    std::vector<std::function<void(bool)>> economeCb_;
     struct Planifiee {
         int id;
         uint32_t periode;  // 0 : une seule fois

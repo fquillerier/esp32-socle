@@ -33,6 +33,14 @@ void Meteo::demarrer() {
     mqtt().quandConnecte([this] { declarerMqtt(); });
 }
 
+void Meteo::demander() {
+    if (!noyau().econome() || enCours_) return;
+    if (demandeMs_ && millis() - demandeMs_ < 15UL * 60 * 1000) return;
+    demandeMs_ = millis();
+    demande_ = true;
+    prochain_ = 0;
+}
+
 bool Meteo::disponible() const { return aReleve_ && millis() - releveMs_ < 2UL * 3600 * 1000; }
 
 void Meteo::declarerMqtt() {
@@ -76,6 +84,7 @@ void Meteo::tache(void*) {
         noyau().journal('E', "Météo, %s", err.c_str());
     snprintf(me.erreur_, sizeof(me.erreur_), "%s", err.c_str());
     me.prochain_ = millis() + (err.length() ? REESSAI : PERIODE);
+    me.demande_ = false;
     me.enCours_ = false;
     vTaskDelete(nullptr);
 }
@@ -87,6 +96,7 @@ void Meteo::boucle() {
             mqtt().publier(mqtt().sujet("meteo/temperature"), jsonNombre1(m_.temperature), true);
     }
     if (!active() || enCours_ || WiFi.status() != WL_CONNECTED) return;
+    if (noyau().econome() && !demande_) return;  // économe : seulement sur demande de l'accueil
     if (prochain_ && (int32_t)(millis() - prochain_) < 0) return;
     enCours_ = true;
     url_ =
@@ -139,6 +149,14 @@ void Meteo::routes() {
         noyau().journal('W', "Météo %s", actif_ ? ville_.c_str() : "désactivée");
         w.ok();
     });
+    // Publique : l'accueil (même en lecture seule) demande un relevé en mode économe.
+    w.route(
+        "/api/meteo/accueil", HTTP_GET,
+        [this, &w] {
+            demander();
+            w.ok();
+        },
+        false);
     w.route("/api/meteo/actualiser", HTTP_POST, [this, &w] {
         actualiser();
         w.ok();
