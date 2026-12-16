@@ -67,7 +67,13 @@ void Meteo::tache(void*) {
             err = "Open-Meteo : réponse illisible";
         }
     }
-    if (err.length() && err != me.erreur_) noyau().journal('E', "Météo, %s", err.c_str());
+    // Même erreur qu'au relevé précédent (hors chiffres de mémoire) : pas de nouvelle ligne dans le journal.
+    auto sansMemoire = [](const String& s) {
+        int p = s.indexOf(" (mémoire");
+        return p < 0 ? s : s.substring(0, p);
+    };
+    if (err.length() && sansMemoire(err) != sansMemoire(String(me.erreur_)))
+        noyau().journal('E', "Météo, %s", err.c_str());
     snprintf(me.erreur_, sizeof(me.erreur_), "%s", err.c_str());
     me.prochain_ = millis() + (err.length() ? REESSAI : PERIODE);
     me.enCours_ = false;

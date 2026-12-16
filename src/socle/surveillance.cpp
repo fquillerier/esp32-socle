@@ -18,6 +18,7 @@
 #warning "lwIP sans bouclage : contrôle HTTP de la surveillance désactivé"
 #endif
 
+#include "https.h"
 #include "noyau.h"
 
 namespace socle {
@@ -61,6 +62,37 @@ static bool lancerHttp() {
     if (xTaskCreate(tacheHttp, "vie", 3072, nullptr, 1, nullptr) == pdPASS) return true;
     g_http = 0;
     return false;
+}
+
+// Trace en mémoire RTC (non effacée par un plantage ou le chien de garde, perdue au débranchement) : ce que
+// faisait le module et sa mémoire à ce moment-là.
+struct Trace {
+    uint32_t magie, tas, tasMin, bloc;
+    char activite[40];
+};
+static RTC_NOINIT_ATTR Trace g_trace;
+static const uint32_t MAGIE_TRACE = 0x534f434c;
+
+void activite(const char* texte) {
+    g_trace.magie = MAGIE_TRACE;
+    g_trace.tas = ESP.getFreeHeap();
+    g_trace.tasMin = esp_get_minimum_free_heap_size();
+    g_trace.bloc = ESP.getMaxAllocHeap();
+    strncpy(g_trace.activite, texte ? texte : "", sizeof(g_trace.activite) - 1);
+    g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
+}
+
+static void rapportPlantage() {
+    esp_reset_reason_t r = esp_reset_reason();
+    bool imprevu = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ||
+                   r == ESP_RST_BROWNOUT;
+    if (imprevu && g_trace.magie == MAGIE_TRACE) {
+        g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
+        noyau().journal('W', "Juste avant (%s) : %s · mémoire %u Ko (minimum %u Ko), bloc %u Ko",
+                        noyau().raisonDemarrage(), g_trace.activite[0] ? g_trace.activite : "boucle principale",
+                        g_trace.tas / 1024, g_trace.tasMin / 1024, g_trace.bloc / 1024);
+    }
+    activite("démarrage");
 }
 
 // Signe de vie, gardé en mémoire flash pour survivre à un débranchement.
@@ -152,6 +184,7 @@ void Surveillance::boucle() {
     if (debut) {
         debut = false;
         rapportDemarrage();
+        rapportPlantage();
         ecrireVie();
         vieMs = bilanMs = maintenant;
     }
@@ -168,7 +201,15 @@ void Surveillance::boucle() {
     }
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
+        if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
+        // Entretien : vers 4 h, si la mémoire est trop morcelée pour une connexion chiffrée (météo, mises à jour),
+        // un redémarrage la remet d'un seul tenant. Une fois par nuit au plus, jamais dans les 6 h après un démarrage.
+        struct tm t;
+        uint32_t e = noyau().epoch();
+        if (e && noyau().heureLocale(e, t) && t.tm_hour == 4 && t.tm_min < 10 && maintenant > 6 * 3600000UL &&
+            bloc < BLOC_TLS)
+            noyau().redemarrer("entretien de nuit : mémoire trop morcelée pour la météo et les mises à jour");
         if (tas < 16384 || bloc < 6144) {
             memoireBasse++;
             noyau().journal('E', "Mémoire presque épuisée : %u Ko libres, plus grand bloc %u Ko (%u/3)", tas / 1024,

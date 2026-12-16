@@ -11,6 +11,10 @@
 
 namespace socle {
 
+// Ce que fait le module en ce moment (connexion chiffrée, requête web…), gardé avec la mémoire libre dans une
+// zone qui survit à un plantage : le journal le donne au démarrage suivant. Texte court, copié.
+void activite(const char* texte);
+
 struct Identite {
     const char* nom;         // nom réseau : "lvi" donne http://lvi.local
     const char* titre;       // titre affiché par défaut dans l'application

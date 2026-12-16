@@ -368,7 +368,16 @@ async function chargerJournal() {
 }
 function journalTexte() { return JOURNAL.map(l => (l.e ? new Date(l.e * 1000).toLocaleString("fr-FR") : "démarrage " + l.d + " +" + Math.round(l.ms / 1000) + " s") + " [" + l.t + "] " + l.x).join("\n") + "\n"; }
 $("j-ok").onclick = async () => { const x = $("j-note").value.trim(); if (!x) return; if (await post("/api/journal/note", {x}, "Noté")) { $("j-note").value = ""; chargerJournal(); } };
-$("j-copier").onclick = async () => { try { await navigator.clipboard.writeText(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible"); } };
+// Copie : l'API du presse-papiers n'existe qu'en HTTPS ; le module est en HTTP, d'où la copie par sélection.
+function copierTexte(t) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+  const a = document.createElement("textarea");
+  a.value = t; a.setAttribute("readonly", ""); a.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px";
+  document.body.appendChild(a); a.focus(); a.select(); a.setSelectionRange(0, t.length);
+  const ok = document.execCommand("copy"); a.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error("copie"));
+}
+$("j-copier").onclick = async () => { try { await copierTexte(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible : utilisez Exporter"); } };
 $("j-export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([journalTexte()], {type: "text/plain"})); a.download = "journal-" + (SOCLE.module ? SOCLE.module.nom : "module") + ".txt"; a.click(); };
 
 // ---------- dépannage (code 0000, gardé le temps de l'onglet)

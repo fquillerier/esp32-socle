@@ -82,6 +82,14 @@ void Maj::executer(void*) {
         }
     }
     noyau().journal('S', "Mise à jour en ligne : téléchargement de la version %s", m.ver_.c_str());
+    JetonTls jeton(90000);
+    if (!jeton.ok()) {
+        m.echec("une autre connexion chiffrée est en cours, réessayez dans une minute");
+        m.tache_ = nullptr;
+        vTaskDelete(NULL);
+        return;
+    }
+    activite("téléchargement d'une version");
     WiFiClientSecure client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
     client.setTimeout(15);

@@ -162,7 +162,9 @@ void Web::installer(const Route& r) {
     serveur_->on(r.chemin.c_str(), r.methode, [this, g, p, m] {
         if (p && !autorise()) return;
         if (m != HTTP_GET && !depuisApplication()) return;
+        activite(serveur_->uri().c_str());
         g();
+        activite("");
     });
 }
 
