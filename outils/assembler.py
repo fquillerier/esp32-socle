@@ -5,6 +5,7 @@ l'appareil, puis la compresse (gzip) dans un en-tête C pour le firmware.
 L'appareil fournit un fichier HTML découpé par des commentaires :
   <!--STYLE--> css <!--/STYLE-->        <!--VUES--> sections <!--/VUES-->
   <!--MENU--> groupes du menu Plus <!--/MENU-->   <!--DEPANNAGE--> contenu protégé <!--/DEPANNAGE-->
+  <!--MENU-APPLI--> entrées ajoutées au groupe « Application » du menu Plus (facultatif) <!--/MENU-APPLI-->
   <!--SCRIPT--> javascript <!--/SCRIPT-->
 Ses vues doivent comprendre v-home et v-hist.
 
@@ -26,6 +27,7 @@ def assembler(socle, appareil, titre):
         "/*APPAREIL:STYLE*/": partie(app, "STYLE"),
         "<!--APPAREIL:VUES-->": partie(app, "VUES"),
         "<!--APPAREIL:MENU-->": partie(app, "MENU"),
+        "<!--APPAREIL:MENU-APPLI-->": partie(app, "MENU-APPLI"),  # facultatif : entrées du groupe Application
         "<!--APPAREIL:DEPANNAGE-->": partie(app, "DEPANNAGE"),
         "/*SOCLE:SCRIPT*/": lire(os.path.join(socle, "socle.js")),
         "/*APPAREIL:SCRIPT*/": partie(app, "SCRIPT"),

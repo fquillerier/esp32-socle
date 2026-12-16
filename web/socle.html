@@ -30,17 +30,18 @@
   <!-- ===================== Plus ===================== -->
   <section class="view" id="v-plus">
 <!--APPAREIL:MENU-->
+    <div class="grp">Application</div>
+    <div class="list">
+<!--APPAREIL:MENU-APPLI-->
+      <a data-go="appli"><span class="lt">Apparence et météo</span><span class="lv" id="p-appli"></span><span class="chev" aria-hidden="true">›</span></a>
+    </div>
     <div class="grp">Module</div>
     <div class="list">
-      <a data-go="maj"><span class="lt">Mise à jour</span><span class="lv" id="p-maj"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="module"><span class="lt">État du module</span><span class="lv" id="p-module"></span><span class="chev" aria-hidden="true">›</span></a>
+      <a data-go="maj"><span class="lt">Mise à jour</span><span class="lv" id="p-maj"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="reseau"><span class="lt">Réseau Wi-Fi</span><span class="lv" id="p-reseau"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="ha"><span class="lt">Home Assistant</span><span class="lv" id="p-ha"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="secu"><span class="lt">Sécurité</span><span class="lv" id="p-secu"></span><span class="chev" aria-hidden="true">›</span></a>
-      <a data-go="appli"><span class="lt">Application</span><span class="lv" id="p-appli"></span><span class="chev" aria-hidden="true">›</span></a>
-    </div>
-    <div class="grp">Assistance</div>
-    <div class="list">
       <a data-go="journal"><span class="lt">Journal</span><span class="lv" id="p-journal"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="dep"><span class="lt">Dépannage</span><span class="lv" id="p-dep">🔒</span><span class="chev" aria-hidden="true">›</span></a>
     </div>
@@ -142,7 +143,7 @@
 
   <!-- Application -->
   <section class="view" id="v-appli" data-retour="plus">
-    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Application</h2></div>
+    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Apparence et météo</h2></div>
     <section class="card">
       <div class="label">Apparence</div>
       <div class="seg f3" id="theme"><button data-t="auto">Auto</button><button data-t="light">Clair</button><button data-t="dark">Sombre</button></div>
@@ -150,7 +151,7 @@
     </section>
     <section class="card">
       <div class="chead"><div class="label">Météo extérieure</div><span class="cst" id="me-st">—</span></div>
-      <p class="small" style="margin:0 0 10px">Le module relève lui-même la température extérieure toutes les 30 min (Open-Meteo, gratuit, sans compte) : affichée sur l'accueil, gardée dans l'historique et envoyée à Home Assistant.</p>
+      <p class="small" style="margin:0 0 10px">Le module relève lui-même la température extérieure toutes les 30 min (en mode économe : à l'ouverture de l'accueil) (Open-Meteo, gratuit, sans compte) : affichée sur l'accueil, gardée dans l'historique et envoyée à Home Assistant.</p>
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="me-actif"><span></span></label></div>
       <label class="fld">Ville<span class="row" style="flex-wrap:nowrap;gap:8px;margin:0"><input type="text" id="me-ville" maxlength="63" autocomplete="off" placeholder="ex. Meschers-sur-Gironde" style="flex:1"><button class="btn" id="me-cherche" style="margin:0;width:auto">Chercher</button></span></label>
       <div class="list" id="me-choix" style="margin:6px 0"></div>
