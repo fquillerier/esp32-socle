@@ -43,6 +43,16 @@ static const char* variante() { return noyau().identite().legere ? "leger" : "co
 
 void Maj::demarrer(const char* versionMin) {
     versionMin_ = versionMin;
+    // Textes réécrits à chaque vérification : capacité réservée une fois (une réaffectation réutilise le même
+    // emplacement au lieu d'en prendre un nouveau ailleurs et de morceler la mémoire).
+    url_.reserve(192);
+    sha_.reserve(72);
+    ver_.reserve(24);
+    sig_.reserve(160);
+    derniere_.reserve(24);
+    derniereUrl_.reserve(192);
+    derniereSha_.reserve(72);
+    erreurVerif_.reserve(200);
     auto_ = noyau().reglagesSocle().getBool("maj_auto", true);
     routes();
 }

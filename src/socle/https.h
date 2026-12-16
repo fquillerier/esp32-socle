@@ -12,15 +12,24 @@ namespace socle {
 
 // Une seule connexion chiffrée à la fois dans tout le module (météo, manifeste, téléchargement d'une version) :
 // chacune demande ~45 Ko d'un seul bloc ; deux en même temps épuisaient la mémoire (plantage, réseau muet).
+//
+// Réserve : 48 Ko d'un seul tenant, pris au démarrage. Le jeton la rend juste avant la connexion (qui trouve ainsi
+// un grand trou libre) et la reprend juste après, pour que de petites allocations ne viennent pas le morceler
+// entre deux connexions. `libererReserve` à false : exclusion seule (MQTT chiffré, dont la connexion dure et
+// ne doit pas s'installer dans la réserve).
 class JetonTls {
   public:
-    explicit JetonTls(uint32_t attenteMs);
+    explicit JetonTls(uint32_t attenteMs, bool libererReserve = true);
     ~JetonTls();
     bool ok() const { return ok_; }
 
   private:
-    bool ok_;
+    bool ok_, reserve_ = false;
 };
+
+static const size_t RESERVE_TLS = 48 * 1024;
+void prendreReserveTls();  // au démarrage, puis par la surveillance si elle a manqué
+bool reserveTlsPrise();
 
 // Plus petit bloc libre qui permet une connexion chiffrée (en dessous, l'essai échoue et morcelle la mémoire).
 static const uint32_t BLOC_TLS = 44 * 1024;

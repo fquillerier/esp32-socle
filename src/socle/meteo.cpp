@@ -27,6 +27,7 @@ void Meteo::lireReglages() {
 }
 
 void Meteo::demarrer() {
+    url_.reserve(256);  // reconstruite à chaque relevé : même emplacement (voir maj.cpp)
     lireReglages();
     prochain_ = PREMIER;
     routes();

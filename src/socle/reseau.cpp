@@ -33,6 +33,7 @@ String Reseau::ssid() const { return connecte() ? WiFi.SSID() : String(); }
 String Reseau::ip() const { return connecte() ? WiFi.localIP().toString() : String(); }
 
 void Reseau::demarrer() {
+    dernier_.reserve(128);  // même emplacement à chaque changement de réseau (voir maj.cpp)
     const Identite& id = noyau().identite();
     WiFi.setHostname(id.nom);  // avant WiFi.mode(), pour être transmis à la box
     WiFi.mode(WIFI_STA);

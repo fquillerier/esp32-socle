@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+#include "https.h"
 #include "json.h"
 #include "noyau.h"
 #include "reseau.h"
@@ -74,6 +75,7 @@ void Mqtt::lireReglages() {
 }
 
 void Mqtt::demarrer() {
+    erreur_.reserve(128);  // réécrite à chaque échec : même emplacement (voir maj.cpp)
     lireReglages();
     routes();
     if (xTaskCreatePinnedToCore(tache, "mqtt", 8192, nullptr, 1, nullptr, 0) != pdPASS)
@@ -133,8 +135,14 @@ void Mqtt::tache(void*) {
                 client.setClient(simple);
             client.setServer(hote.c_str(), port);
             std::string dispo = m.sujetDisponibilite();
-            bool ok = client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
-                                     mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
+            bool ok;
+            {
+                // Chiffré : une seule poignée de main à la fois dans le module, sans toucher à la réserve.
+                JetonTls jeton(tls ? 30000 : 0, false);
+                ok = (!tls || jeton.ok()) &&
+                     client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
+                                    mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
+            }
             if (!ok) {
                 m.erreur_ = "connexion refusée ou serveur injoignable (code " + String(client.state()) + ")";
                 continue;

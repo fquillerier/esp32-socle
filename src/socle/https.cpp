@@ -14,10 +14,56 @@ static SemaphoreHandle_t verrouTls() {
     return v;
 }
 
-JetonTls::JetonTls(uint32_t attenteMs) { ok_ = xSemaphoreTake(verrouTls(), pdMS_TO_TICKS(attenteMs)) == pdTRUE; }
-JetonTls::~JetonTls() {
-    if (ok_) xSemaphoreGive(verrouTls());
+static void* g_reserve = nullptr;
+
+void prendreReserveTls() {
+    if (g_reserve) return;
+    if (xSemaphoreTake(verrouTls(), 0) != pdTRUE) return;  // une connexion est en cours : plus tard
+    g_reserve = malloc(RESERVE_TLS);
+    xSemaphoreGive(verrouTls());
 }
+
+bool reserveTlsPrise() { return g_reserve != nullptr; }
+
+JetonTls::JetonTls(uint32_t attenteMs, bool libererReserve) {
+    ok_ = xSemaphoreTake(verrouTls(), pdMS_TO_TICKS(attenteMs)) == pdTRUE;
+    if (ok_ && libererReserve && g_reserve) {
+        free(g_reserve);
+        g_reserve = nullptr;
+        reserve_ = true;
+    }
+}
+
+JetonTls::~JetonTls() {
+    if (!ok_) return;
+    if (reserve_ && !g_reserve) g_reserve = malloc(RESERVE_TLS);  // aussitôt, dans le trou laissé par la connexion
+    xSemaphoreGive(verrouTls());
+}
+
+// Corps de la réponse : tampon fixe (pas de chaîne qui grandit dans le trou de la réserve pendant la connexion).
+static char g_corps[4096];
+class FluxTampon : public Stream {
+  public:
+    size_t n = 0;
+    bool plein = false;
+    size_t write(uint8_t c) override {
+        if (n + 1 >= sizeof(g_corps)) {
+            plein = true;
+            return 0;
+        }
+        g_corps[n++] = (char)c;
+        return 1;
+    }
+    size_t write(const uint8_t* b, size_t l) override {
+        size_t k = 0;
+        while (k < l && write(b[k])) k++;
+        return k;
+    }
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+};
 
 static String memoire() {
     return " (mémoire " + String(ESP.getFreeHeap() / 1024) + " Ko, bloc " + String(ESP.getMaxAllocHeap() / 1024) +
@@ -69,9 +115,15 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         activite("");
         return false;
     }
-    sortie = http.getString().c_str();
+    FluxTampon corps;
+    http.writeToStream(&corps);
     http.end();
     activite("");
+    if (corps.plein) {
+        erreur = String(service) + " : réponse trop longue";
+        return false;
+    }
+    sortie.assign(g_corps, corps.n);
     return true;
 }
 

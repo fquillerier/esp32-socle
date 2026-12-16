@@ -202,13 +202,14 @@ void Surveillance::boucle() {
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
+        prendreReserveTls();  // si elle a manqué après une connexion (sans effet sinon)
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
         // Entretien : vers 4 h, si la mémoire est trop morcelée pour une connexion chiffrée (météo, mises à jour),
         // un redémarrage la remet d'un seul tenant. Une fois par nuit au plus, jamais dans les 6 h après un démarrage.
         struct tm t;
         uint32_t e = noyau().epoch();
         if (e && noyau().heureLocale(e, t) && t.tm_hour == 4 && t.tm_min < 10 && maintenant > 6 * 3600000UL &&
-            bloc < BLOC_TLS)
+            !reserveTlsPrise() && bloc < BLOC_TLS)
             noyau().redemarrer("entretien de nuit : mémoire trop morcelée pour la météo et les mises à jour");
         if (tas < 16384 || bloc < 6144) {
             memoireBasse++;
