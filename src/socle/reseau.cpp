@@ -86,9 +86,6 @@ void Reseau::boucle() {
     if (c && !etaitConnecte_) {
         if (portailOuvert_) portail(false);
         const Identite& id = noyau().identite();
-        // Pas de veille du Wi-Fi : en veille, l'ESP32 rate des requêtes mDNS (nom .local lent à trouver, surtout
-        // sur iPhone) et répond moins vite. Quelques dizaines de mA de plus, sans importance sur secteur.
-        WiFi.setSleep(false);
         if (MDNS.begin(id.nom)) MDNS.addService("http", "tcp", 80);
         noyau().journal('S', "Wi-Fi connecté à « %s », %d dBm (%s), IP %s, http://%s.local", WiFi.SSID().c_str(),
                         WiFi.RSSI(), qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom);

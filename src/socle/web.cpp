@@ -50,6 +50,8 @@ void Web::demarrer(uint16_t port) {
         cookie(ouvrirSession(), INACTIVITE);
         ok();
     });
+    // Publique et minuscule : la surveillance vérifie par là que le serveur web répond.
+    route("/api/vie", HTTP_GET, [this] { serveur_->send(200, "text/plain", "ok"); }, false);
     route(
         "/api/connexion", HTTP_POST,
         [this] {

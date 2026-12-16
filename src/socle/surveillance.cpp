@@ -2,8 +2,21 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <lwip/sockets.h>
 #include <ping/ping_sock.h>
+#include <sdkconfig.h>
+
+// La requête vers soi-même passe par l'interface de bouclage de lwIP ; sans elle, ce contrôle est désactivé
+// (sinon il échouerait toujours et ferait redémarrer le module).
+#ifdef CONFIG_LWIP_NETIF_LOOPBACK
+#define SOCLE_CONTROLE_HTTP 1
+#else
+#define SOCLE_CONTROLE_HTTP 0
+#warning "lwIP sans bouclage : contrôle HTTP de la surveillance désactivé"
+#endif
 
 #include "noyau.h"
 
@@ -15,6 +28,77 @@ static const uint8_t REDEMARRER_APRES = 2;     // échecs de suite
 static volatile int g_reponses = 0;
 static volatile bool g_fini = true;
 static esp_ping_handle_t g_ping = nullptr;
+
+// Requête HTTP vers soi-même, depuis une tâche à part (le serveur web tourne dans la boucle principale).
+static volatile int8_t g_http = -1;  // -1 en cours ou pas lancée, 0 échec, 1 réponse
+static void tacheHttp(void*) {
+    bool ok = false;
+    int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
+    if (fd >= 0) {
+        struct timeval tv = {8, 0};
+        lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        struct sockaddr_in a = {};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(80);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (lwip_connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
+            static const char REQ[] = "GET /api/vie HTTP/1.0\r\n\r\n";
+            if (lwip_send(fd, REQ, sizeof(REQ) - 1, 0) > 0) {
+                char b[16] = {};
+                int n = lwip_recv(fd, b, sizeof(b) - 1, 0);
+                ok = n >= 9 && strncmp(b, "HTTP/1.", 7) == 0;
+            }
+        }
+        lwip_close(fd);
+    }
+    g_http = ok ? 1 : 0;
+    vTaskDelete(nullptr);
+}
+
+static bool lancerHttp() {
+    g_http = -1;
+    if (xTaskCreate(tacheHttp, "vie", 3072, nullptr, 1, nullptr) == pdPASS) return true;
+    g_http = 0;
+    return false;
+}
+
+// Signe de vie, gardé en mémoire flash pour survivre à un débranchement.
+struct Vie {
+    uint32_t epoch, marche_s, tas, tasMin, bloc;
+    int8_t rssi;
+};
+
+static void ecrireVie() {
+    Vie v = {noyau().epoch(),       millis() / 1000,
+             ESP.getFreeHeap(),     esp_get_minimum_free_heap_size(),
+             ESP.getMaxAllocHeap(), (int8_t)(WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0)};
+    noyau().reglagesSocle().putBytes("vie", &v, sizeof(v));
+}
+
+static String duree(uint32_t s) {
+    char b[32];
+    if (s >= 86400)
+        snprintf(b, sizeof(b), "%u j %u h", s / 86400, (s % 86400) / 3600);
+    else
+        snprintf(b, sizeof(b), "%u h %02u", s / 3600, (s % 3600) / 60);
+    return b;
+}
+
+static void rapportDemarrage() {
+    Vie v;
+    if (noyau().reglagesSocle().getBytes("vie", &v, sizeof(v)) != sizeof(v)) return;
+    // Un redémarrage demandé a déjà sa raison dans le journal.
+    if (esp_reset_reason() == ESP_RST_SW) return;
+    char quand[24] = "heure inconnue";
+    struct tm t;
+    if (v.epoch && noyau().heureLocale(v.epoch, t)) strftime(quand, sizeof(quand), "%d/%m à %H:%M", &t);
+    noyau().journal('W',
+                    "Démarrage imprévu (%s) : dernier signe de vie le %s après %s de fonctionnement, mémoire %u Ko "
+                    "(minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
+                    noyau().raisonDemarrage(), quand, duree(v.marche_s).c_str(), v.tas / 1024, v.tasMin / 1024,
+                    v.bloc / 1024, (int)v.rssi);
+}
 
 Surveillance& surveillance() {
     static Surveillance s;
@@ -50,7 +134,8 @@ static void lancerPing() {
     g_fini = false;
     if (esp_ping_new_session(&cfg, &cbs, &g_ping) != ESP_OK) {
         g_ping = nullptr;
-        g_fini = true;
+        g_reponses = 0;
+        g_fini = true;  // compté comme un échec (souvent : plus assez de mémoire)
         return;
     }
     esp_ping_start(g_ping);
@@ -60,11 +145,61 @@ void Surveillance::boucle() {
     static uint32_t dernier = 0;
     static bool premier = true;  // premier contrôle 1 min après le démarrage
     static bool attente = false, arme = false;
-    static uint8_t echecs = 0, echecsConnexion = 0;
-    if (WiFi.status() != WL_CONNECTED) {  // la perte du Wi-Fi est gérée par le réseau
+    static uint8_t echecs = 0, echecsConnexion = 0, echecsHttp = 0, memoireBasse = 0;
+    static bool debut = true, attenteHttp = false;
+    static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0;
+    uint32_t maintenant = millis();
+    if (debut) {
+        debut = false;
+        rapportDemarrage();
+        ecrireVie();
+        vieMs = bilanMs = maintenant;
+    }
+    if (maintenant - vieMs >= 600000UL) {  // 10 min
+        vieMs = maintenant;
+        ecrireVie();
+    }
+    if (maintenant - bilanMs >= 6 * 3600000UL) {
+        bilanMs = maintenant;
+        noyau().journal(
+            'S', "Bilan : %s de fonctionnement, mémoire %u Ko (minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
+            duree(maintenant / 1000).c_str(), ESP.getFreeHeap() / 1024, esp_get_minimum_free_heap_size() / 1024,
+            ESP.getMaxAllocHeap() / 1024, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0);
+    }
+    if (maintenant - memoireMs >= 60000UL) {
+        memoireMs = maintenant;
+        uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
+        if (tas < 16384 || bloc < 6144) {
+            memoireBasse++;
+            noyau().journal('E', "Mémoire presque épuisée : %u Ko libres, plus grand bloc %u Ko (%u/3)", tas / 1024,
+                            bloc / 1024, memoireBasse);
+            if (memoireBasse >= 3) noyau().redemarrer("surveillance : mémoire épuisée");
+        } else {
+            memoireBasse = 0;
+        }
+    }
+    if (WiFi.status() != WL_CONNECTED) {
         attente = false;
         echecs = 0;
+        // Le réseau rouvre le point d'accès de réglage ; s'il ne revient pas en 30 min et que personne n'est en
+        // train de régler, on redémarre (certaines pertes ne se rattrapent qu'ainsi).
+        if (!sansWifiMs) sansWifiMs = maintenant;
+        if (WiFi.softAPgetStationNum() > 0) sansWifiMs = maintenant;
+        if (maintenant - sansWifiMs > 1800000UL) noyau().redemarrer("surveillance : Wi-Fi absent depuis 30 min");
         return;
+    }
+    sansWifiMs = 0;
+    if (attenteHttp && g_http >= 0) {
+        attenteHttp = false;
+        if (g_http) {
+            if (echecsHttp) noyau().journal('S', "Contrôle réseau : le serveur web répond de nouveau");
+            echecsHttp = 0;
+        } else {
+            echecsHttp++;
+            noyau().journal('E', "Contrôle réseau : le serveur web ne répond pas (%u/%u) · mémoire %u Ko, bloc %u Ko",
+                            echecsHttp, REDEMARRER_APRES, ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+            if (echecsHttp >= REDEMARRER_APRES) noyau().redemarrer("surveillance : le serveur web ne répond plus");
+        }
     }
     if (attente && g_fini) {
         attente = false;
@@ -95,7 +230,11 @@ void Surveillance::boucle() {
     }
     if (g_fini) {
         lancerPing();
-        attente = !g_fini;
+        attente = true;  // un ping impossible à lancer est traité au tour suivant, comme une absence de réponse
+    }
+    if (SOCLE_CONTROLE_HTTP && !attenteHttp) {
+        lancerHttp();
+        attenteHttp = true;
     }
 }
 
