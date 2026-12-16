@@ -103,8 +103,17 @@ void Reseau::boucle() {
     // Recherche asynchrone
     if (recherche_) {
         int n = WiFi.scanComplete();
-        if (n != WIFI_SCAN_RUNNING) {
+        // Connecté, le module revient sur son canal entre deux canaux scannés : la recherche peut durer plus que
+        // le délai d'Arduino (~6 s), qui la déclare alors ratée alors qu'elle continue. On attend les vrais
+        // résultats jusqu'à 15 s ; un vrai échec garde la liste précédente.
+        if (n == WIFI_SCAN_FAILED && maintenant - rechercheMs_ < 15000) n = WIFI_SCAN_RUNNING;
+        if (n == WIFI_SCAN_FAILED) {
             recherche_ = false;
+            rechercheEchec_ = true;
+            noyau().journal('W', "Recherche Wi-Fi échouée (pas de réponse en 15 s)");
+        } else if (n != WIFI_SCAN_RUNNING) {
+            recherche_ = false;
+            rechercheEchec_ = false;
             npoints_ = 0;
             for (int i = 0; i < n && npoints_ < MAX_POINTS; i++) {
                 Point& p = points_[npoints_++];
@@ -172,10 +181,10 @@ std::string Reseau::jsonEtat() const {
                     ",\"canal\":" + std::to_string(c ? WiFi.channel() : 0) + ",\"ip\":" + jsonTexte(ip().c_str()) +
                     ",\"mac\":" + jsonTexte(WiFi.macAddress().c_str()) +
                     ",\"nom\":" + jsonTexte((std::string(noyau().identite().nom) + ".local").c_str()) +
-                    ",\"recherche\":" + jsonBool(recherche_) + ",\"rechercheA\":" + std::to_string(rechercheA_) +
-                    ",\"travail\":" + std::to_string(travail_) + ",\"dernier\":" + jsonTexte(dernier_.c_str()) +
-                    ",\"dernierOk\":" + jsonBool(dernierOk_) + ",\"dernierA\":" + std::to_string(dernierA_) +
-                    ",\"reseaux\":[";
+                    ",\"recherche\":" + jsonBool(recherche_) + ",\"rechercheEchec\":" + jsonBool(rechercheEchec_) +
+                    ",\"rechercheA\":" + std::to_string(rechercheA_) + ",\"travail\":" + std::to_string(travail_) +
+                    ",\"dernier\":" + jsonTexte(dernier_.c_str()) + ",\"dernierOk\":" + jsonBool(dernierOk_) +
+                    ",\"dernierA\":" + std::to_string(dernierA_) + ",\"reseaux\":[";
     for (int i = 0; i < npoints_; i++) {
         if (i) j += ",";
         j += "{\"ssid\":" + jsonTexte(points_[i].ssid.c_str()) + ",\"bssid\":" + jsonTexte(points_[i].bssid.c_str()) +
@@ -190,8 +199,10 @@ void Reseau::routes() {
     w.route("/api/wifi", HTTP_GET, [this, &w] { w.json(jsonEtat()); });
     w.route("/api/wifi/scan", HTTP_POST, [this, &w] {
         if (recherche_ || travail_) return w.erreur("occupé");
-        WiFi.scanNetworks(true, true);  // asynchrone, réseaux cachés compris
+        // Asynchrone, sans les réseaux cachés (sans nom, ils ne s'affichent pas : la recherche est plus courte).
+        WiFi.scanNetworks(true, false);
         recherche_ = true;
+        rechercheMs_ = millis();
         w.ok();
     });
     w.route("/api/wifi/connect", HTTP_POST, [this, &w] {

@@ -254,10 +254,13 @@ async function chargerWifi() {
   if (SOCLE.module) $("w-pa").textContent = "« " + SOCLE.module.point_acces + " »";
   const nets = (w.reseaux || []).slice().sort((a, b) => b.rssi - a.rssi), vus = new Set(), liste = [];
   nets.forEach(n => { if (n.ssid && !vus.has(n.ssid)) { vus.add(n.ssid); liste.push(n); } });
-  $("w-liste").innerHTML = w.recherche ? '<p class="small" style="margin:0">Recherche en cours…</p>' : !liste.length ? '<p class="small" style="margin:0">Aucune recherche pour l\'instant.</p>' :
+  // Pendant une recherche (et après un échec), la liste précédente reste affichée, avec l'état au-dessus.
+  const etat = w.recherche ? '<p class="small" style="margin:0 0 6px">Recherche en cours…</p>' : w.rechercheEchec ? '<p class="small" style="margin:0 0 6px">Recherche échouée, réessayez.</p>' : "";
+  // Mot de passe en cours de saisie : on ne redessine pas la liste (le champ serait vidé).
+  if (!($("w-mdp") && document.activeElement === $("w-mdp"))) $("w-liste").innerHTML = etat + (!liste.length ? (w.recherche ? "" : '<p class="small" style="margin:0">Aucune recherche pour l\'instant.</p>') :
     liste.map(n => n.ssid === w.ssid ? '<div class="net cur">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="tag">actuel</span></div>' :
       '<div class="net" data-ssid="' + esc(n.ssid) + '" data-ouvert="' + (n.ouvert ? 1 : 0) + '">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="db">' + (n.ouvert ? "" : "🔒 ") + n.rssi + "</span></div>" +
-      (WOUVERT === n.ssid ? '<div class="pwrow">' + (n.ouvert ? "" : '<input type="password" id="w-mdp" placeholder="Mot de passe" autocomplete="off">') + '<button class="btn primary" id="w-go" style="margin:0">Connecter</button></div>' : "")).join("");
+      (WOUVERT === n.ssid ? '<div class="pwrow">' + (n.ouvert ? "" : '<input type="password" id="w-mdp" placeholder="Mot de passe" autocomplete="off">') + '<button class="btn primary" id="w-go" style="margin:0">Connecter</button></div>' : "")).join(""));
   $("w-dernier").textContent = (w.dernier ? (w.dernierOk ? "✓ " : "⚠ ") + w.dernier + " · " : "") + (w.rechercheA ? "Dernière recherche : " + heureTxt(w.rechercheA) : "");
   $("w-chercher").disabled = w.recherche || w.travail > 0;
   if (w.recherche || w.travail) setTimeout(() => (SOCLE.vue === "wifi" || SOCLE.vue === "reseau") && chargerWifi(), w.travail ? 4000 : 1500);

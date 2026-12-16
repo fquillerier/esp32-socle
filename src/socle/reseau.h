@@ -48,6 +48,8 @@ class Reseau {
     int npoints_ = 0;
     bool recherche_ = false;
     uint32_t rechercheA_ = 0;  // heure Unix de la dernière recherche
+    uint32_t rechercheMs_ = 0;
+    bool rechercheEchec_ = false;
     // Changement de réseau : 0 rien, 1 en attente, 2 connexion au nouveau, 3 retour à l'ancien
     uint8_t travail_ = 0;
     uint32_t travailMs_ = 0;
