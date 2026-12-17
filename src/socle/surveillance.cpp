@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -79,6 +80,17 @@ void activite(const char* texte) {
     g_trace.bloc = ESP.getMaxAllocHeap();
     strncpy(g_trace.activite, texte ? texte : "", sizeof(g_trace.activite) - 1);
     g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
+}
+
+// Réservation de mémoire refusée (n'importe quelle tâche) : notée ici, écrite au journal par la boucle.
+static volatile uint32_t g_refusTaille = 0, g_refusNombre = 0;
+static char g_refusActivite[40];
+static void refus(size_t taille, uint32_t, const char*) {
+    if (!g_refusNombre++) {
+        g_refusTaille = taille;
+        memcpy(g_refusActivite, g_trace.activite, sizeof(g_refusActivite));
+        g_refusActivite[sizeof(g_refusActivite) - 1] = 0;
+    }
 }
 
 static void rapportPlantage() {
@@ -182,6 +194,7 @@ void Surveillance::boucle() {
     uint32_t maintenant = millis();
     if (debut) {
         debut = false;
+        heap_caps_register_failed_alloc_callback(refus);
         rapportDemarrage();
         rapportPlantage();
         ecrireVie();
@@ -201,6 +214,20 @@ void Surveillance::boucle() {
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
+        if (g_refusNombre) {
+            noyau().journal('E', "Mémoire : %u réservation(s) refusée(s), la première de %u octets (%s)",
+                            (unsigned)g_refusNombre, (unsigned)g_refusTaille,
+                            g_refusActivite[0] ? g_refusActivite : "boucle principale");
+            g_refusNombre = 0;
+        }
+        // Nouveau plus bas de mémoire sous 30 Ko : noté avec ce que faisait le module (pour trouver le responsable).
+        static uint32_t plusBasNote = 30 * 1024;
+        uint32_t plusBas = esp_get_minimum_free_heap_size();
+        if (plusBas < plusBasNote) {
+            plusBasNote = plusBas > 4096 ? plusBas - 4096 : 0;
+            noyau().journal('W', "Mémoire au plus bas : %u Ko (dernière activité : %s)", plusBas / 1024,
+                            g_trace.activite[0] ? g_trace.activite : "boucle principale");
+        }
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
         if (tas < 16384 || bloc < 6144) {
             memoireBasse++;

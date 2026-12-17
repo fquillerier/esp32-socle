@@ -230,12 +230,13 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     int cmp = compareVersions(ver.c_str(), actuelle);
     if (cmp <= 0 && !force) return "pas plus récente";
     if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
-    // Mémoire trop morcelée pour le téléchargement (connexion chiffrée) : redémarrage, puis installation de cette
-    // version dès la vérification qui suit le démarrage, quand la mémoire est d'un seul tenant.
-    if (!redemarre_ && ESP.getMaxAllocHeap() < BLOC_TLS) {
+    // Toujours sur une mémoire neuve : sauf juste après un démarrage, le module redémarre puis installe cette version
+    // dès la vérification qui suit (20 s). Le 17/12, chaque téléchargement lancé juste après un démarrage a réussi,
+    // tous les autres ont échoué (mémoire morcelée, Wi-Fi perdu en plein téléchargement, plantage).
+    if (!redemarre_ && millis() > 5UL * 60 * 1000) {
         noyau().reglagesSocle().putString("maj_apres", ver);
-        noyau().journal('W', "%s : mémoire morcelée (bloc %u Ko) : redémarrage, puis installation de %s", qui,
-                        ESP.getMaxAllocHeap() / 1024, ver.c_str());
+        noyau().journal('W', "%s : redémarrage, puis installation de %s (mémoire %u Ko, bloc %u Ko)", qui, ver.c_str(),
+                        ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
         strlcpy(etat_, "redemarrage", sizeof(etat_));
         noyau().redemarrer("mise à jour : mémoire à remettre d'un seul tenant", 1500);
         return "";
@@ -318,6 +319,7 @@ void Maj::decider() {
             noyau().journal('E', "Mise à jour demandée (%s) : %s", v.c_str(),
                             derniere_.length() ? "ce n'est plus la dernière version publiée" : erreurVerif_.c_str());
         }
+        redemarre_ = false;  // une seule installation « après redémarrage » ; les suivantes redémarreront de nouveau
         return;
     }
     if (auto_ && derniere_.length() && derniereUrl_.length() && compareVersions(derniere_.c_str(), actuelle) > 0) {
