@@ -3,6 +3,8 @@
 #include <esp_random.h>
 #include <mbedtls/sha256.h>
 
+#include <cstdarg>
+
 #include "journal.h"
 #include "json.h"
 #include "noyau.h"
@@ -270,18 +272,43 @@ bool Web::depuisApplication() {
     return false;
 }
 
-Web::Flux::Flux(WebServer* s) : s_(s) {
-    tampon_.reserve(1100);
-    s_->sendHeader("Cache-Control", "no-store");
-    s_->setContentLength(CONTENT_LENGTH_UNKNOWN);
-    s_->send(200, "application/json", "");
+static char g_flux[6144];  // un seul gestionnaire web à la fois (boucle principale) ; l'état courant y tient
+
+void Web::Flux::envoyer() {
+    if (!enMorceaux_) {
+        enMorceaux_ = true;
+        s_->sendHeader("Cache-Control", "no-store");
+        s_->setContentLength(CONTENT_LENGTH_UNKNOWN);
+        s_->send(200, "application/json", "");
+    }
+    if (n_) s_->sendContent(g_flux, n_);
+    n_ = 0;
 }
 
 Web::Flux& Web::Flux::ajouter(const char* t, size_t n) {
-    tampon_.append(t, n);
-    if (tampon_.size() >= 1024) {
-        s_->sendContent(tampon_.data(), tampon_.size());
-        tampon_.clear();
+    while (n) {
+        if (n_ == sizeof(g_flux)) envoyer();
+        size_t k = n < sizeof(g_flux) - n_ ? n : sizeof(g_flux) - n_;
+        memcpy(g_flux + n_, t, k);
+        n_ += k;
+        t += k;
+        n -= k;
+    }
+    return *this;
+}
+
+Web::Flux& Web::Flux::f(const char* fmt, ...) {
+    for (int essai = 0; essai < 2; essai++) {
+        va_list ap;
+        va_start(ap, fmt);
+        int k = vsnprintf(g_flux + n_, sizeof(g_flux) - n_, fmt, ap);
+        va_end(ap);
+        if (k < 0) return *this;
+        if ((size_t)k < sizeof(g_flux) - n_) {
+            n_ += k;
+            return *this;
+        }
+        envoyer();  // pas la place : on vide le tampon et on recommence
     }
     return *this;
 }
@@ -289,13 +316,21 @@ Web::Flux& Web::Flux::ajouter(const char* t, size_t n) {
 void Web::Flux::fin() {
     if (fini_) return;
     fini_ = true;
-    if (!tampon_.empty()) s_->sendContent(tampon_.data(), tampon_.size());
-    s_->sendContent("");  // fin de la réponse par morceaux
+    if (enMorceaux_) {
+        envoyer();
+        s_->sendContent("");  // fin de la réponse par morceaux
+        return;
+    }
+    // Tout tient dans le tampon : une réponse d'une pièce, de taille connue.
+    s_->sendHeader("Cache-Control", "no-store");
+    s_->setContentLength(n_);
+    s_->send(200, "application/json", "");
+    if (n_) s_->sendContent(g_flux, n_);
 }
 
 void Web::fluxJson(const std::function<void(Flux&)>& ecrire) {
     Flux f(serveur_);
-    ecrire(f);
+    ecrire(f);  // les verrous pris par le générateur sont relâchés à son retour, avant l'envoi
     f.fin();
 }
 

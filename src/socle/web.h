@@ -44,21 +44,27 @@ class Web {
     // Réponses
     void json(const std::string& corps, int code = 200);
     // Réponse JSON envoyée par morceaux de 1 Ko pendant qu'on l'écrit (pas de grosse chaîne en mémoire).
+    // Réponse JSON écrite d'abord dans un tampon fixe (6 Ko, réservé une fois) puis envoyée à la fin : le générateur
+    // peut tenir un verrou, il est relâché avant l'envoi (un téléphone lent ne bloque plus les données de
+    // l'appareil). Au-delà de 6 Ko (journal, historique, liste des appareils), la réponse part par morceaux. Aucune
+    // réservation de mémoire.
     class Flux {
       public:
-        explicit Flux(WebServer* s);
+        explicit Flux(WebServer* s) : s_(s) {}
         ~Flux() { fin(); }
         Flux& operator+=(const std::string& t) { return ajouter(t.data(), t.size()); }
         Flux& operator+=(const char* t) { return ajouter(t, strlen(t)); }
         Flux& operator+=(char c) { return ajouter(&c, 1); }
+        // Écriture formatée (printf) directement dans le tampon, sans texte intermédiaire.
+        Flux& f(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
         void fin();
 
       private:
-        volatile bool occupe_ = false;
         Flux& ajouter(const char* t, size_t n);
+        void envoyer();  // en-têtes (première fois) puis contenu du tampon
         WebServer* s_;
-        std::string tampon_;
-        bool fini_ = false;
+        size_t n_ = 0;
+        bool enMorceaux_ = false, fini_ = false;
     };
     // À utiliser dans un gestionnaire : web().fluxJson([](Web::Flux& j) { j += "{..."; });
     void fluxJson(const std::function<void(Flux&)>& ecrire);
