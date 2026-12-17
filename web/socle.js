@@ -219,7 +219,7 @@ function afficherMaj() {
 }
 // Le module lit lui-même le manifeste de la version choisie (adresse et empreinte SHA-256).
 async function installerRel(rel, force) {
-  if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Téléchargement depuis GitHub…")) chargerMaj(false);
+  if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Le module redémarre, puis installe la version (1 à 2 min)")) chargerMaj(false);
 }
 $("u-inst").onclick = () => { const v = $("u-ver").textContent, r = {tag_name: "v" + v}; if (v && confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) installerRel(r, false); };
 $("u-verif").onclick = () => { post("/api/maj/verifier", null, "Recherche sur GitHub…"); chargerMaj(true); };
