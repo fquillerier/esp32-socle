@@ -5,9 +5,11 @@
 
 #include <cstdarg>
 
+#include "icone.h"
 #include "journal.h"
 #include "json.h"
 #include "noyau.h"
+#include "socle.h"
 #include "textes.h"
 
 namespace socle {
@@ -112,6 +114,31 @@ void Web::demarrer(uint16_t port) {
 
     for (size_t i = 0; i < nroutes_; i++) installer(routes_[i]);
     serveur_->onNotFound([this] {
+        const String& u = serveur_->uri();
+        // Écran d'accueil (iPhone, Android) : manifeste et icône. Sans eux, iOS demande plusieurs icônes au
+        // lancement et recevait chaque fois la page entière (50 Ko) : la page elle-même pouvait ne pas s'ouvrir.
+        if (u == "/manifest.webmanifest") {
+            std::string t = jsonTexte(titre());
+            std::string j = "{\"name\":" + t + ",\"short_name\":" + t +
+                            ",\"start_url\":\"/\",\"scope\":\"/\",\"display\":\"standalone\","
+                            "\"background_color\":\"#f4f6f5\",\"theme_color\":\"#f3f5f4\",\"icons\":[{\"src\":"
+                            "\"/icone-180.png\",\"sizes\":\"180x180\",\"type\":\"image/png\"}]}";
+            serveur_->sendHeader("Cache-Control", "no-cache");
+            serveur_->send(200, "application/manifest+json", j.c_str());
+            return;
+        }
+        if (u == "/icone-180.png" || u == "/apple-touch-icon.png" || u == "/apple-touch-icon-precomposed.png" ||
+            u == "/favicon.ico") {
+            serveur_->sendHeader("Cache-Control", "max-age=604800");
+            serveur_->send_P(200, "image/png", (const char*)ICONE_PNG, ICONE_PNG_TAILLE);
+            return;
+        }
+        // Un fichier inconnu (.png, .js…) : 404 immédiat, pas la page entière.
+        int barre = u.lastIndexOf('/');
+        if (u.indexOf('.', barre < 0 ? 0 : barre) >= 0) {
+            serveur_->send(404, "text/plain", "introuvable");
+            return;
+        }
         // Toute autre adresse : l'application (elle gère sa navigation elle-même).
         if (app_) {
             serveur_->sendHeader("Content-Encoding", "gzip");
