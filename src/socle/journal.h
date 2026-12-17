@@ -16,7 +16,7 @@
 
 namespace socle {
 
-static const size_t JOURNAL_LIGNES = 200;
+static const size_t JOURNAL_LIGNES = 120;  // ~17 Ko ; 200 avant 0.18 (place rendue au reste)
 static const size_t JOURNAL_LONGUEUR = 120;
 static const uint32_t JOURNAL_MAGIE = 0x4A4C4F47UL;  // "JLOG"
 

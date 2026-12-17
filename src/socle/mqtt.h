@@ -1,4 +1,7 @@
 #pragma once
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 // MQTT et Home Assistant (découverte automatique), chiffré (TLS, port 8883) ou non.
 //
 // Réglé dans l'application (Plus › Home Assistant), jamais dans le code. La connexion tourne dans sa propre
@@ -50,6 +53,8 @@ class Mqtt {
     void routes();
 
     bool actif_ = false, tls_ = true;
+    TaskHandle_t tache_ = nullptr;
+    void demarrerTache();
     String hote_, util_, mdp_, prefixe_ = "homeassistant";
     uint16_t port_ = 8883;
     volatile bool connecte_ = false, reconnecte_ = false, relire_ = false, resabonner_ = false;

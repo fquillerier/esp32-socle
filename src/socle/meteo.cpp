@@ -59,16 +59,9 @@ void Meteo::declarerMqtt() {
     if (disponible()) q.publier(q.sujet("meteo/temperature"), jsonNombre1(m_.temperature), true);
 }
 
-// Relevé dans une tâche à part (une requête lente ne retarde jamais la boucle de l'appareil), créée une seule fois
-// et réveillée à chaque relevé : pas de pile prise et rendue toutes les 30 min. HTTP simple (Open-Meteo accepte
-// les deux ; la météo n'a rien de confidentiel) : quelques Ko au lieu des ~45 Ko d'une connexion chiffrée.
-void Meteo::tache(void*) {
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        releve();
-    }
-}
-
+// Relevé dans la tâche de fond commune du socle (une requête lente ne retarde jamais la boucle de l'appareil).
+// HTTP simple (Open-Meteo accepte les deux ; la météo n'a rien de confidentiel) : quelques Ko au lieu des ~45 Ko
+// d'une connexion chiffrée.
 void Meteo::releve() {
     Meteo& me = meteo();
     String err;
@@ -112,13 +105,10 @@ void Meteo::boucle() {
         "http://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&timezone=auto"
         "&latitude=" +
         lat_ + "&longitude=" + lon_;
-    if (!tache_ && xTaskCreatePinnedToCore(tache, "meteo", 8192, nullptr, 1, &tache_, 0) != pdPASS) {
-        tache_ = nullptr;
+    if (!noyau().enFond(releve)) {
         enCours_ = false;
         prochain_ = millis() + REESSAI;
-        return;
     }
-    xTaskNotifyGive(tache_);
 }
 
 std::string Meteo::jsonEtat() const {

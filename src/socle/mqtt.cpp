@@ -78,8 +78,16 @@ void Mqtt::demarrer() {
     erreur_.reserve(128);  // réécrite à chaque échec : même emplacement (voir maj.cpp)
     lireReglages();
     routes();
-    if (xTaskCreatePinnedToCore(tache, "mqtt", 8192, nullptr, 1, nullptr, 0) != pdPASS)
+    demarrerTache();
+}
+
+// La tâche (8 Ko de pile, plus le tampon de 2 Ko) n'existe que si Home Assistant est configuré ; créée au réglage.
+void Mqtt::demarrerTache() {
+    if (tache_ || !actif_) return;
+    if (xTaskCreatePinnedToCore(tache, "mqtt", 8192, nullptr, 1, &tache_, 0) != pdPASS) {
+        tache_ = nullptr;
         noyau().journal('E', "MQTT : tâche impossible à démarrer");
+    }
 }
 
 static void recu(char* sujet, uint8_t* donnees, unsigned int n) {
@@ -227,6 +235,7 @@ void Mqtt::routes() {
             lireReglages();
         }
         relire_ = true;
+        demarrerTache();
         noyau().journal('W', "Home Assistant (MQTT) %s", actif_ ? "réglé" : "désactivé");
         w.ok();
     });

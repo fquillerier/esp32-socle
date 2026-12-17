@@ -39,9 +39,7 @@ class Meteo {
     void routes();
     void lireReglages();
     void declarerMqtt();
-    static void tache(void*);
     static void releve();
-    TaskHandle_t tache_ = nullptr;  // créée une fois, réveillée à chaque relevé
     bool actif_ = false, mqtt_ = true;
     String ville_, lat_, lon_;
     MeteoActuelle m_;

@@ -32,9 +32,7 @@ static esp_ping_handle_t g_ping = nullptr;
 
 // Requête HTTP vers soi-même, depuis une tâche à part (le serveur web tourne dans la boucle principale).
 static volatile int8_t g_http = -1;  // -1 en cours ou pas lancée, 0 échec, 1 réponse
-// Tâche créée une seule fois (pas de pile de 3 Ko prise et rendue tous les quarts d'heure) ; réveillée à chaque
-// contrôle.
-static TaskHandle_t g_tacheHttp = nullptr;
+// Contrôle exécuté dans la tâche de fond commune du socle (le serveur web tourne dans la boucle principale).
 static bool controleHttp() {
     int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
@@ -58,22 +56,11 @@ static bool controleHttp() {
     return ok;
 }
 
-static void tacheHttp(void*) {
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        g_http = controleHttp() ? 1 : 0;
-    }
-}
-
 static bool lancerHttp() {
     g_http = -1;
-    if (!g_tacheHttp && xTaskCreate(tacheHttp, "vie", 3072, nullptr, 1, &g_tacheHttp) != pdPASS) {
-        g_tacheHttp = nullptr;
-        g_http = 0;
-        return false;
-    }
-    xTaskNotifyGive(g_tacheHttp);
-    return true;
+    if (noyau().enFond([] { g_http = controleHttp() ? 1 : 0; })) return true;
+    g_http = 0;
+    return false;
 }
 
 // Trace en mémoire RTC (non effacée par un plantage ou le chien de garde, perdue au débranchement) : ce que

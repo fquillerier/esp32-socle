@@ -2,6 +2,9 @@
 
 #include <esp_system.h>
 #include <esp_task_wdt.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
 #include <stdarg.h>
 #include <sys/time.h>
 #include <time.h>
@@ -158,6 +161,26 @@ void Noyau::redemarrer(const char* raison, uint32_t delaiMs) {
     journal('S', "Redémarrage : %s", raison);
     redemarrageA_ = millis() + delaiMs;
     if (!redemarrageA_) redemarrageA_ = 1;
+}
+
+static QueueHandle_t g_fond = nullptr;
+static void tacheFond(void*) {
+    void (*f)() = nullptr;
+    for (;;)
+        if (xQueueReceive(g_fond, &f, portMAX_DELAY) == pdTRUE && f) f();
+}
+
+bool Noyau::enFond(void (*travail)()) {
+    if (!g_fond) {
+        g_fond = xQueueCreate(4, sizeof(travail));
+        if (!g_fond) return false;
+        if (xTaskCreatePinnedToCore(tacheFond, "fond", 6144, nullptr, 1, nullptr, 0) != pdPASS) {
+            vQueueDelete(g_fond);
+            g_fond = nullptr;
+            return false;
+        }
+    }
+    return xQueueSend(g_fond, &travail, 0) == pdTRUE;
 }
 
 void Noyau::definirEconome(bool on) {
