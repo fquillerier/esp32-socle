@@ -51,7 +51,13 @@ const LigneJournal* Journal::ligne(uint32_t seq) const {
 }
 
 std::string Journal::json(uint32_t depuis, size_t max) const {
-    std::string j = "[";
+    std::string j;
+    ecrireJson(depuis, max, [&j](const std::string& morceau) { j += morceau; });
+    return j;
+}
+
+void Journal::ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie) const {
+    sortie("[");
     if (m_ && m_->seq > depuis) {
         uint32_t premier = m_->seq - depuis > max ? m_->seq - (uint32_t)max + 1 : depuis + 1;
         bool sep = false;
@@ -63,14 +69,15 @@ std::string Journal::json(uint32_t depuis, size_t max) const {
                      "{\"n\":%lu,\"t\":\"%c\",\"e\":%lu,\"ms\":%lu,\"d\":%u,\"x\":", (unsigned long)l->seq,
                      l->type > ' ' && l->type != '"' && l->type != '\\' ? l->type : '?', (unsigned long)l->epoch,
                      (unsigned long)l->ms, (unsigned)l->demarrage);
-            if (sep) j += ",";
+            std::string j = sep ? "," : "";
             j += tete;
             j += jsonTexte(l->texte);
             j += "}";
+            sortie(j);
             sep = true;
         }
     }
-    return j + "]";
+    sortie("]");
 }
 
 size_t Journal::copier(LigneJournal* sortie, size_t n) const {

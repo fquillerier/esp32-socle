@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <functional>
 #include <string>
 
 namespace socle {
@@ -51,6 +52,9 @@ class Journal {
     // JSON des lignes plus récentes que `depuis` (au plus `max`, les plus récentes) :
     // [{"n":12,"t":"S","e":1734190000,"ms":1234,"d":3,"x":"texte"},...]
     std::string json(uint32_t depuis, size_t max) const;
+    // Même JSON, morceau par morceau (une ligne à la fois) : le journal entier ferait ~35 Ko d'un seul bloc,
+    // introuvable quand la mémoire est morcelée (journal vide, voire plantage).
+    void ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie) const;
 
     // Copie des `n` lignes les plus récentes (pour la flash) et restauration après une coupure de courant.
     size_t copier(LigneJournal* sortie, size_t n) const;

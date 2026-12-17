@@ -204,13 +204,20 @@ void Surveillance::boucle() {
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
         prendreReserveTls();  // si elle a manqué après une connexion (sans effet sinon)
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-        // Entretien : vers 4 h, si la mémoire est trop morcelée pour une connexion chiffrée (météo, mises à jour),
-        // un redémarrage la remet d'un seul tenant. Une fois par nuit au plus, jamais dans les 6 h après un démarrage.
-        struct tm t;
-        uint32_t e = noyau().epoch();
-        if (e && noyau().heureLocale(e, t) && t.tm_hour == 4 && t.tm_min < 10 && maintenant > 6 * 3600000UL &&
-            !reserveTlsPrise() && bloc < BLOC_TLS)
-            noyau().redemarrer("entretien de nuit : mémoire trop morcelée pour la météo et les mises à jour");
+        // Entretien : réserve perdue (pas reprise après une connexion chiffrée) et plus aucun bloc assez grand pour
+        // la météo et les mises à jour, 30 min de suite : un redémarrage remet la mémoire d'un seul tenant (une dizaine
+        // de secondes ; les récepteurs gardent leur dernier ordre). Pas dans l'heure qui suit un démarrage.
+        static uint8_t sansReserve = 0;
+        if (!reserveTlsPrise() && bloc < BLOC_TLS) {
+            if (sansReserve == 0)
+                noyau().journal('W', "Réserve mémoire perdue : plus grand bloc %u Ko, mémoire %u Ko", bloc / 1024,
+                                tas / 1024);
+            if (sansReserve < 255) sansReserve++;
+            if (sansReserve >= 30 && maintenant > 3600000UL)
+                noyau().redemarrer("entretien : mémoire trop morcelée pour la météo et les mises à jour");
+        } else {
+            sansReserve = 0;
+        }
         if (tas < 16384 || bloc < 6144) {
             memoireBasse++;
             noyau().journal('E', "Mémoire presque épuisée : %u Ko libres, plus grand bloc %u Ko (%u/3)", tas / 1024,

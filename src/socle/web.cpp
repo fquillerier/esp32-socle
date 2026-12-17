@@ -35,7 +35,9 @@ void Web::demarrer(uint16_t port) {
 
     route("/api/journal", HTTP_GET, [this] {
         uint32_t depuis = a("depuis") ? strtoul(arg("depuis").c_str(), nullptr, 10) : 0;
-        json(noyau().journalBrut().json(depuis, JOURNAL_LIGNES));
+        fluxJson([depuis](Flux& j) {
+            noyau().journalBrut().ecrireJson(depuis, JOURNAL_LIGNES, [&j](const std::string& m) { j += m; });
+        });
     });
     route("/api/journal/note", HTTP_POST, [this] {
         String x = arg("x");
