@@ -1,4 +1,7 @@
 #pragma once
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 // Météo extérieure : le module lit lui-même la température chez Open-Meteo (lecture sortante HTTPS, sans clé
 // ni compte, aucune ouverture vers l'extérieur), toutes les 30 min, pour l'afficher, la garder dans l'historique
 // de l'appareil et l'envoyer à Home Assistant.
@@ -37,6 +40,8 @@ class Meteo {
     void lireReglages();
     void declarerMqtt();
     static void tache(void*);
+    static void releve();
+    TaskHandle_t tache_ = nullptr;  // créée une fois, réveillée à chaque relevé
     bool actif_ = false, mqtt_ = true;
     String ville_, lat_, lon_;
     MeteoActuelle m_;

@@ -137,7 +137,7 @@ void Mqtt::tache(void*) {
             std::string dispo = m.sujetDisponibilite();
             bool ok;
             {
-                // Chiffré : une seule poignée de main à la fois dans le module, sans toucher à la réserve.
+                // Chiffré : une seule poignée de main à la fois dans le module.
                 JetonTls jeton(tls ? 30000 : 0, false);
                 ok = (!tls || jeton.ok()) &&
                      client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,

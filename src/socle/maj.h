@@ -54,6 +54,9 @@ class Maj {
     bool aVerifier_ = true;
     uint32_t verifierMs_ = 0;
     String derniere_, derniereUrl_, derniereSha_, erreurVerif_;
+    // Version demandée juste avant un redémarrage (mémoire trop morcelée) : installée dès la vérification qui suit.
+    String apresDemarrage_;
+    bool redemarre_ = false;  // déjà redémarré pour installer : pas une seconde fois (pas de boucle)
     uint32_t verifieA_ = 0;
     bool envoiOk_ = false;
     volatile bool verifEnCours_ = false, verifFaite_ = false;

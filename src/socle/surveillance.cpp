@@ -32,36 +32,48 @@ static esp_ping_handle_t g_ping = nullptr;
 
 // Requête HTTP vers soi-même, depuis une tâche à part (le serveur web tourne dans la boucle principale).
 static volatile int8_t g_http = -1;  // -1 en cours ou pas lancée, 0 échec, 1 réponse
-static void tacheHttp(void*) {
-    bool ok = false;
+// Tâche créée une seule fois (pas de pile de 3 Ko prise et rendue tous les quarts d'heure) ; réveillée à chaque
+// contrôle.
+static TaskHandle_t g_tacheHttp = nullptr;
+static bool controleHttp() {
     int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
-    if (fd >= 0) {
-        struct timeval tv = {8, 0};
-        lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        struct sockaddr_in a = {};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(80);
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (lwip_connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
-            static const char REQ[] = "GET /api/vie HTTP/1.0\r\n\r\n";
-            if (lwip_send(fd, REQ, sizeof(REQ) - 1, 0) > 0) {
-                char b[16] = {};
-                int n = lwip_recv(fd, b, sizeof(b) - 1, 0);
-                ok = n >= 9 && strncmp(b, "HTTP/1.", 7) == 0;
-            }
+    if (fd < 0) return false;
+    bool ok = false;
+    struct timeval tv = {8, 0};
+    lwip_setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    lwip_setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(80);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (lwip_connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
+        static const char REQ[] = "GET /api/vie HTTP/1.0\r\n\r\n";
+        if (lwip_send(fd, REQ, sizeof(REQ) - 1, 0) > 0) {
+            char b[16] = {};
+            int n = lwip_recv(fd, b, sizeof(b) - 1, 0);
+            ok = n >= 9 && strncmp(b, "HTTP/1.", 7) == 0;
         }
-        lwip_close(fd);
     }
-    g_http = ok ? 1 : 0;
-    vTaskDelete(nullptr);
+    lwip_close(fd);
+    return ok;
+}
+
+static void tacheHttp(void*) {
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        g_http = controleHttp() ? 1 : 0;
+    }
 }
 
 static bool lancerHttp() {
     g_http = -1;
-    if (xTaskCreate(tacheHttp, "vie", 3072, nullptr, 1, nullptr) == pdPASS) return true;
-    g_http = 0;
-    return false;
+    if (!g_tacheHttp && xTaskCreate(tacheHttp, "vie", 3072, nullptr, 1, &g_tacheHttp) != pdPASS) {
+        g_tacheHttp = nullptr;
+        g_http = 0;
+        return false;
+    }
+    xTaskNotifyGive(g_tacheHttp);
+    return true;
 }
 
 // Trace en mémoire RTC (non effacée par un plantage ou le chien de garde, perdue au débranchement) : ce que
@@ -202,22 +214,7 @@ void Surveillance::boucle() {
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
-        prendreReserveTls();  // si elle a manqué après une connexion (sans effet sinon)
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-        // Entretien : réserve perdue (pas reprise après une connexion chiffrée) et plus aucun bloc assez grand pour
-        // la météo et les mises à jour, 30 min de suite : un redémarrage remet la mémoire d'un seul tenant (une dizaine
-        // de secondes ; les récepteurs gardent leur dernier ordre). Pas dans l'heure qui suit un démarrage.
-        static uint8_t sansReserve = 0;
-        if (!reserveTlsPrise() && bloc < BLOC_TLS) {
-            if (sansReserve == 0)
-                noyau().journal('W', "Réserve mémoire perdue : plus grand bloc %u Ko, mémoire %u Ko", bloc / 1024,
-                                tas / 1024);
-            if (sansReserve < 255) sansReserve++;
-            if (sansReserve >= 30 && maintenant > 3600000UL)
-                noyau().redemarrer("entretien : mémoire trop morcelée pour la météo et les mises à jour");
-        } else {
-            sansReserve = 0;
-        }
         if (tas < 16384 || bloc < 6144) {
             memoireBasse++;
             noyau().journal('E', "Mémoire presque épuisée : %u Ko libres, plus grand bloc %u Ko (%u/3)", tas / 1024,

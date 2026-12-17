@@ -158,10 +158,8 @@ function afficherModule() {
   $("mo-n").textContent = m.demarrages;
   const pct = m.tas_total ? Math.round(100 * (1 - m.tas / m.tas_total)) : 0;
   $("mo-mem").style.width = pct + "%";
-  // Réserve de 48 Ko gardée pour les connexions chiffrées : avec elle, le plus grand bloc libre importe peu.
-  const res = m.reserve === true;
-  $("mo-memst").textContent = res || m.bloc >= 45000 ? "bonne" : "juste";
-  $("mo-memtxt").textContent = Math.round(m.tas / 1024) + " Ko libres (minimum " + Math.round(m.tas_min / 1024) + " Ko), plus grand bloc " + Math.round(m.bloc / 1024) + " Ko" + (m.reserve === undefined ? "" : res ? " · réserve de 48 Ko prête pour la météo et les mises à jour" : " · réserve pour la météo et les mises à jour indisponible");
+  $("mo-memst").textContent = m.bloc >= 45000 ? "bonne" : "juste";
+  $("mo-memtxt").textContent = Math.round(m.tas / 1024) + " Ko libres (minimum " + Math.round(m.tas_min / 1024) + " Ko), plus grand bloc " + Math.round(m.bloc / 1024) + " Ko";
 }
 $("mo-reboot").onclick = () => { if (confirm("Redémarrer le module ? Les réglages sont gardés.")) post("/api/redemarrer", null, "Redémarrage…"); };
 
@@ -417,7 +415,7 @@ function demoApi(chemin, opt) {
   const now = Math.round(Date.now() / 1000);
   if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
   const R = {
-    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 52000, reserve: true, econome: !!D.eco, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}, meteo: D.me},
+    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, econome: !!D.eco, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}, meteo: D.me},
     "/api/meteo": D.me,
     "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, auto: D.auto, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
     "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,

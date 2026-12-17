@@ -38,9 +38,8 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
                 ",\"tas\":" + std::to_string(ESP.getFreeHeap()) +
                 ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
                 ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
-                ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"reserve\":" + jsonBool(reserveTlsPrise()) +
-                ",\"auth\":" + jsonBool(w.motDePasseDefini()) + ",\"connecte\":" + jsonBool(w.connecte()) +
-                ",\"sessions\":" + std::to_string(w.sessions()) +
+                ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
+                ",\"connecte\":" + jsonBool(w.connecte()) + ",\"sessions\":" + std::to_string(w.sessions()) +
                 ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
                 ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
                 ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
@@ -60,7 +59,6 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         noyau().reglagesSocle().putString("titre", t);
         w.ok();
     });
-    prendreReserveTls();  // tôt : la mémoire est encore d'un seul tenant
     maj().demarrer(versionMin);
     mqtt().demarrer();
     meteo().demarrer();

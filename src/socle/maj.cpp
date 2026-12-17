@@ -19,8 +19,10 @@ namespace socle {
 static Maj g_maj;
 Maj& maj() { return g_maj; }
 
-static const uint32_t VERIF_MS = 6UL * 3600UL * 1000UL;  // toutes les 6 h
-static const uint32_t VERIF_ATTENTE_MS = 180000UL;       // pas avant 3 min après le démarrage
+// Une vérification au démarrage (mémoire d'un seul tenant), puis une par jour, plus à l'ouverture de la page
+// Mise à jour : une connexion chiffrée (~45 Ko) aussi rare que possible, comme sur le spa.
+static const uint32_t VERIF_MS = 24UL * 3600UL * 1000UL;
+static const uint32_t VERIF_ATTENTE_MS = 180000UL;  // pas avant 3 min après le démarrage
 
 // Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
 static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
@@ -53,6 +55,12 @@ void Maj::demarrer(const char* versionMin) {
     derniereUrl_.reserve(192);
     derniereSha_.reserve(72);
     erreurVerif_.reserve(200);
+    apresDemarrage_ = noyau().reglagesSocle().getString("maj_apres", "");
+    if (apresDemarrage_.length()) {
+        noyau().reglagesSocle().remove("maj_apres");
+        aVerifier_ = true;
+        redemarre_ = true;
+    }
     auto_ = noyau().reglagesSocle().getBool("maj_auto", true);
     routes();
 }
@@ -220,6 +228,16 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     int cmp = compareVersions(ver.c_str(), actuelle);
     if (cmp <= 0 && !force) return "pas plus récente";
     if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
+    // Mémoire trop morcelée pour le téléchargement (connexion chiffrée) : redémarrage, puis installation de cette
+    // version dès la vérification qui suit le démarrage, quand la mémoire est d'un seul tenant.
+    if (!redemarre_ && ESP.getMaxAllocHeap() < BLOC_TLS) {
+        noyau().reglagesSocle().putString("maj_apres", ver);
+        noyau().journal('W', "%s : mémoire morcelée (bloc %u Ko) : redémarrage, puis installation de %s", qui,
+                        ESP.getMaxAllocHeap() / 1024, ver.c_str());
+        strlcpy(etat_, "redemarrage", sizeof(etat_));
+        noyau().redemarrer("mise à jour : mémoire à remettre d'un seul tenant", 1500);
+        return "";
+    }
     // Avec une clé de signature, l'adresse, l'empreinte et la signature viennent toujours du manifeste.
     bool signe = noyau().identite().clePublique != nullptr;
     url_ = signe ? String() : url;
@@ -273,7 +291,10 @@ void Maj::boucle() {
         verifFaite_ = false;
         decider();
     }
-    if (tache_ || verifEnCours_ || !reseau().connecte() || maintenant < VERIF_ATTENTE_MS) return;
+    // Installation demandée avant un redémarrage : vérification 20 s après le démarrage (au lieu de 3 min).
+    if (tache_ || verifEnCours_ || !reseau().connecte() ||
+        maintenant < (apresDemarrage_.length() ? 20000UL : VERIF_ATTENTE_MS))
+        return;
     if (!aVerifier_ && maintenant - verifierMs_ < VERIF_MS) return;
     aVerifier_ = false;
     verifierMs_ = maintenant;
@@ -283,6 +304,18 @@ void Maj::boucle() {
 
 void Maj::decider() {
     const char* actuelle = noyau().identite().version;
+    if (apresDemarrage_.length()) {
+        String v = apresDemarrage_;
+        apresDemarrage_ = "";
+        if (derniere_.length() && derniere_ == v) {
+            std::string r = installer(derniereUrl_, derniereSha_, derniere_, true, "Mise à jour demandée");
+            if (!r.empty()) noyau().journal('E', "Mise à jour demandée impossible : %s", r.c_str());
+        } else {
+            noyau().journal('E', "Mise à jour demandée (%s) : %s", v.c_str(),
+                            derniere_.length() ? "ce n'est plus la dernière version publiée" : erreurVerif_.c_str());
+        }
+        return;
+    }
     if (auto_ && derniere_.length() && derniereUrl_.length() && compareVersions(derniere_.c_str(), actuelle) > 0) {
         std::string r = installer(derniereUrl_, derniereSha_, derniere_, false, "Mise à jour automatique");
         if (!r.empty()) noyau().journal('E', "Mise à jour automatique impossible : %s", r.c_str());

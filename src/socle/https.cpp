@@ -14,33 +14,13 @@ static SemaphoreHandle_t verrouTls() {
     return v;
 }
 
-static void* g_reserve = nullptr;
-
-void prendreReserveTls() {
-    if (g_reserve) return;
-    if (xSemaphoreTake(verrouTls(), 0) != pdTRUE) return;  // une connexion est en cours : plus tard
-    g_reserve = malloc(RESERVE_TLS);
-    xSemaphoreGive(verrouTls());
-}
-
-bool reserveTlsPrise() { return g_reserve != nullptr; }
-
-JetonTls::JetonTls(uint32_t attenteMs, bool libererReserve) {
-    ok_ = xSemaphoreTake(verrouTls(), pdMS_TO_TICKS(attenteMs)) == pdTRUE;
-    if (ok_ && libererReserve && g_reserve) {
-        free(g_reserve);
-        g_reserve = nullptr;
-        reserve_ = true;
-    }
-}
+JetonTls::JetonTls(uint32_t attenteMs, bool) { ok_ = xSemaphoreTake(verrouTls(), pdMS_TO_TICKS(attenteMs)) == pdTRUE; }
 
 JetonTls::~JetonTls() {
-    if (!ok_) return;
-    if (reserve_ && !g_reserve) g_reserve = malloc(RESERVE_TLS);  // aussitôt, dans le trou laissé par la connexion
-    xSemaphoreGive(verrouTls());
+    if (ok_) xSemaphoreGive(verrouTls());
 }
 
-// Corps de la réponse : tampon fixe (pas de chaîne qui grandit dans le trou de la réserve pendant la connexion).
+// Corps de la réponse : tampon fixe (pas de chaîne qui grandit pendant la connexion).
 static char g_corps[4096];
 class FluxTampon : public Stream {
   public:
@@ -79,19 +59,24 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         erreur = String(service) + " : nom " + hote + " introuvable (DNS)";
         return false;
     }
+    bool tls = url.startsWith("https://");
     JetonTls jeton(60000);
     if (!jeton.ok()) {
-        erreur = String(service) + " : une autre connexion chiffrée est en cours";
+        erreur = String(service) + " : une autre requête est en cours";
         return false;
     }
-    if (ESP.getMaxAllocHeap() < BLOC_TLS) {
+    if (tls && ESP.getMaxAllocHeap() < BLOC_TLS) {
         erreur = String(service) + " : mémoire trop morcelée pour une connexion chiffrée" + memoire();
         return false;
     }
     activite(service);
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setHandshakeTimeout(20);
+    WiFiClientSecure securise;
+    WiFiClient simple;
+    if (tls) {
+        securise.setInsecure();
+        securise.setHandshakeTimeout(20);
+    }
+    WiFiClient& client = tls ? (WiFiClient&)securise : simple;
     HTTPClient http;
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     http.setConnectTimeout(10000);
@@ -104,10 +89,10 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
     int code = http.GET();
     if (code != 200) {
         if (code < 0) {
-            char tls[96] = "";
-            client.lastError(tls, sizeof(tls));
+            char msg[96] = "";
+            if (tls) securise.lastError(msg, sizeof(msg));
             // Messages courts : le journal garde 120 caractères par ligne.
-            erreur = String(service) + " : " + (tls[0] ? String(tls) : HTTPClient::errorToString(code)) + memoire();
+            erreur = String(service) + " : " + (msg[0] ? String(msg) : HTTPClient::errorToString(code)) + memoire();
         } else {
             erreur = String(service) + " a répondu " + String(code);
         }
