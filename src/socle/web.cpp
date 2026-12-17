@@ -121,8 +121,7 @@ void Web::demarrer(uint16_t port) {
             serveur_->send(404, "text/plain", "introuvable");
         }
     });
-    serveur_->begin();
-    noyau().journal('S', "Serveur web démarré%s", motDePasseDefini() ? ", protégé par mot de passe" : "");
+    serveur_->begin();  // noté dans la ligne Wi-Fi du réseau
 }
 
 void Web::boucle() {

@@ -105,7 +105,7 @@ void Maj::telecharger(Maj& m) {
             return;
         }
     }
-    noyau().journal('S', "Mise à jour en ligne : téléchargement de la version %s", m.ver_.c_str());
+    // Pas de ligne « téléchargement » : installer() a déjà écrit « mise à jour vers … ».
     JetonTls jeton(90000);
     if (!jeton.ok()) {
         m.echec("une autre connexion chiffrée est en cours, réessayez dans une minute");

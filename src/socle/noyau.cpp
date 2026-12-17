@@ -6,6 +6,7 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <stdarg.h>
+#include <string.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -13,6 +14,15 @@ namespace socle {
 
 // Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour).
 __NOINIT_ATTR static MemoireJournal g_memoireJournal;
+// Raison d'un redémarrage demandé, lue au démarrage suivant : une seule ligne au journal (« Démarrage n°63, cause :
+// mise à jour vers 2.0.0 ») au lieu de « Redémarrage : … » puis « cause : redémarrage demandé ».
+struct RaisonRedemarrage {
+    uint32_t magie;
+    char texte[64];
+};
+__NOINIT_ATTR static RaisonRedemarrage g_raison;
+static const uint32_t MAGIE_RAISON = 0x52414953UL;
+static char g_raisonLue[64];
 
 static const uint32_t HEURE_VALIDE = 1700000000UL;  // avant : heure pas encore reçue d'Internet
 static const uint32_t CHIEN_DE_GARDE_S = 30;
@@ -67,6 +77,12 @@ void Noyau::demarrer(const Identite& id) {
     socle_.putUShort("demarrages", demarrage_);
     esp_reset_reason_t r = esp_reset_reason();
     raison_ = texteRaison(r);
+    if (r == ESP_RST_SW && g_raison.magie == MAGIE_RAISON) {
+        g_raison.texte[sizeof(g_raison.texte) - 1] = 0;
+        strlcpy(g_raisonLue, g_raison.texte, sizeof(g_raisonLue));
+        raison_ = g_raisonLue;
+    }
+    g_raison.magie = 0;
 
     journal_.attacher(&g_memoireJournal);
     // Après une coupure de courant la mémoire est perdue : on repart de la copie en flash.
@@ -175,7 +191,9 @@ void Noyau::avantRedemarrage(Tache t) {
 }
 
 void Noyau::redemarrer(const char* raison, uint32_t delaiMs) {
-    journal('S', "Redémarrage : %s", raison);
+    // Pas de ligne ici : la raison est notée au démarrage suivant (voir g_raison).
+    strlcpy(g_raison.texte, raison ? raison : "", sizeof(g_raison.texte));
+    g_raison.magie = MAGIE_RAISON;
     redemarrageA_ = millis() + delaiMs;
     if (!redemarrageA_) redemarrageA_ = 1;
 }
