@@ -84,6 +84,7 @@ int main() {
                   js.find("\"d\":3") != std::string::npos,
               "json : %s", js.c_str());
         CHECK(j.json(2, 10) == "[]", "rien après 2");
+        CHECK(j.json(99, 10).find("\"n\":1,") != std::string::npos, "numéro inconnu : tout depuis le début");
         // Redémarrage : la mémoire est conservée
         Journal j2;
         j2.attacher(&m);

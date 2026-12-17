@@ -186,11 +186,6 @@
       <div id="mo-journal"><p class="small" style="margin:0">Chargement…</p></div>
     </section>
 <!--APPAREIL:MODULE-->
-    <section class="card" id="mo-eco-carte">
-      <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Optimisé pour Home Assistant</div><label class="sw"><input type="checkbox" id="mo-eco"><span></span></label></div>
-      <p class="small" style="margin:8px 0 0">Home Assistant garde l'historique : le module arrête le sien (et l'espion). Le pilotage, le programme, les alertes, l'énergie envoyée à Home Assistant et toute l'application restent identiques, même si Home Assistant est déconnecté.</p>
-      <p class="small" id="mo-eco-conseil" style="margin:8px 0 0;color:var(--warm)" hidden>Home Assistant est connecté : activez ce mode pour alléger le module.</p>
-    </section>
     <section class="card">
       <div class="label">Sauvegarde des paramètres</div>
       <p class="note" style="margin:0 0 10px">Un fichier avec tous les réglages, à renvoyer après une réinstallation par USB ou sur un module neuf. Paramètres seulement : ni l'historique, ni le journal, ni les mots de passe.</p>
@@ -204,7 +199,9 @@
     <div class="phead"><a class="back" data-go="module" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Journal</h2></div>
     <section class="card">
       <div class="lrow"><input type="text" id="j-note" maxlength="100" placeholder="Ajouter une note (ce que vous venez de faire)" style="flex:1;min-width:0"><button class="btn primary" id="j-ok" style="margin:0">Noter</button></div>
-      <div class="row" style="margin-top:10px"><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="j-pause" style="margin:0">Pause</button><button class="btn" id="j-effacer" style="margin:0">Effacer</button><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
+      <div class="seg f3" id="j-filtre" style="margin-top:10px"><button data-f="tout" class="sel">Tout</button><button data-f="EW">Alertes</button><button data-f="E">Erreurs</button></div>
+      <p class="small" style="margin:8px 0 0">Tout ce que le module garde, puis chaque nouvelle ligne au fil de l'eau, tant que cette page reste ouverte. <span id="j-compte"></span></p>
     </section>
     <section class="card"><div id="j-lignes"><p class="small" style="margin:0">Chargement…</p></div></section>
   </section>
