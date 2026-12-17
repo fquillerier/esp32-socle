@@ -41,7 +41,8 @@ static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
 }
 
 static String prefixe() { return "https://github.com/" + String(noyau().identite().depot) + "/releases/download/"; }
-static const char* variante() { return noyau().identite().legere ? "leger" : "complet"; }
+// Une seule variante depuis 0.20 (la version légère n'existe plus) : la clé "complet" des manifestes publiés.
+static const char* variante() { return "complet"; }
 
 void Maj::demarrer(const char* versionMin) {
     versionMin_ = versionMin;
@@ -353,19 +354,13 @@ std::string Maj::jsonEtat() const {
     return "{\"version\":" + jsonTexte(id.version) + ",\"variante\":" + jsonTexte(variante()) +
            ",\"depot\":" + jsonTexte(id.depot) + ",\"min\":" + jsonTexte(versionMin_) +
            ",\"etat\":" + jsonTexte(etat_) + ",\"progression\":" + std::to_string(pct_) +
-           ",\"auto\":false,\"derniere\":" + jsonTexte(derniere_.c_str()) +
-           ",\"verifieA\":" + std::to_string(verifieA_) + ",\"erreur\":" + jsonTexte(erreurVerif_.c_str()) + "}";
+           ",\"derniere\":" + jsonTexte(derniere_.c_str()) + ",\"verifieA\":" + std::to_string(verifieA_) +
+           ",\"erreur\":" + jsonTexte(erreurVerif_.c_str()) + "}";
 }
 
 void Maj::routes() {
     Web& w = web();
     w.route("/api/maj", HTTP_GET, [this, &w] { w.json(jsonEtat()); });
-    w.route("/api/maj/verifier", HTTP_POST, [this, &w] {
-        verifier();
-        w.ok();
-    });
-    // Gardée pour les pages d'avant 0.20 : l'installation automatique n'existe plus.
-    w.route("/api/maj/auto", HTTP_POST, [&w] { w.ok(); });
     w.route("/api/maj/installer", HTTP_POST, [this, &w] {
         std::string r = installer(w.arg("url"), w.arg("sha"), w.arg("ver"), w.arg("force") == "1", "Application");
         if (!r.empty()) return w.erreur(r.c_str());

@@ -99,8 +99,7 @@ void Noyau::demarrer(const Identite& id) {
     // (démarrage n°61 du 17/12, 30 s après l'installation de la 1.9.3 : historique perdu).
     esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
 
-    journal('S', "Démarrage n°%u, cause : %s, %s %s%s", demarrage_, raison_, id_.nom, id_.version,
-            id_.legere ? " (léger)" : "");
+    journal('S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_, id_.nom, id_.version);
 }
 
 void Noyau::boucle() {

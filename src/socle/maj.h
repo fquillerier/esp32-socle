@@ -14,12 +14,12 @@
 //  version publiée du dépôt de l'appareil.
 // Manuelle : envoi d'un fichier .bin depuis l'application (POST /update), protégé par le mot de passe.
 //
-// Variantes : "complet" ou "leger" (Identite::legere). Le manifeste publié par la CI :
-//   {"version":"1.2.0","complet":{"url":"...","sha256":"..."},"leger":{"url":"...","sha256":"..."}}
+// Une seule variante, "complet" (la version légère a disparu en 0.20). Le manifeste publié par la CI :
+//   {"version":"1.2.0","complet":{"url":"...","sha256":"...","sig":"..."}}
 //
-// API : GET /api/maj (état, progression, dernière version vue), POST /api/maj/verifier (lecture du manifeste par le
-//       module, à la demande seulement), POST /api/maj/installer, POST /update. POST /api/maj/auto est gardé pour
-//       les anciennes pages et ne fait plus rien.
+// API : GET /api/maj (état, progression, dernière version vue), POST /api/maj/installer, POST /update.
+//       La recherche de version se fait dans le navigateur ; le module ne lit le manifeste que pour
+//       installerDerniere().
 
 #include <Arduino.h>
 
@@ -35,7 +35,6 @@ class Maj {
     std::string jsonEtat() const;
     // "" si le téléchargement démarre, sinon la raison.
     std::string installer(const String& url, const String& sha, const String& ver, bool force, const char* qui);
-    void verifier() { aVerifier_ = true; }
     // Home Assistant : redémarre, puis installe la dernière version publiée si elle est plus récente.
     void installerDerniere(const char* qui);
     bool enCours() const { return tache_ != nullptr; }
