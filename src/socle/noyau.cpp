@@ -6,6 +6,7 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 #include <stdarg.h>
+#include <string.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -13,6 +14,15 @@ namespace socle {
 
 // Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour).
 __NOINIT_ATTR static MemoireJournal g_memoireJournal;
+// Raison d'un redémarrage demandé, lue au démarrage suivant : une seule ligne au journal (« Démarrage n°63, cause :
+// mise à jour vers 2.0.0 ») au lieu de « Redémarrage : … » puis « cause : redémarrage demandé ».
+struct RaisonRedemarrage {
+    uint32_t magie;
+    char texte[64];
+};
+__NOINIT_ATTR static RaisonRedemarrage g_raison;
+static const uint32_t MAGIE_RAISON = 0x52414953UL;
+static char g_raisonLue[64];
 
 static const uint32_t HEURE_VALIDE = 1700000000UL;  // avant : heure pas encore reçue d'Internet
 static const uint32_t CHIEN_DE_GARDE_S = 30;
@@ -44,7 +54,20 @@ static const char* texteRaison(esp_reset_reason_t r) {
     }
 }
 
+// Le journal peut être écrit depuis d'autres tâches (mise à jour, MQTT) : un verrou le protège. Créé au tout début
+// du démarrage, avant toute autre tâche (créé au premier appel, deux tâches pouvaient en créer chacune un).
+static SemaphoreHandle_t g_verrouJournal = nullptr;
+
+void Noyau::verrouJournal(bool prendre) {
+    if (!g_verrouJournal) return;
+    if (prendre)
+        xSemaphoreTake(g_verrouJournal, portMAX_DELAY);
+    else
+        xSemaphoreGive(g_verrouJournal);
+}
+
 void Noyau::demarrer(const Identite& id) {
+    if (!g_verrouJournal) g_verrouJournal = xSemaphoreCreateMutex();
     id_ = id;
     Serial.begin(115200);
     socle_.begin("socle", false);
@@ -54,6 +77,12 @@ void Noyau::demarrer(const Identite& id) {
     socle_.putUShort("demarrages", demarrage_);
     esp_reset_reason_t r = esp_reset_reason();
     raison_ = texteRaison(r);
+    if (r == ESP_RST_SW && g_raison.magie == MAGIE_RAISON) {
+        g_raison.texte[sizeof(g_raison.texte) - 1] = 0;
+        strlcpy(g_raisonLue, g_raison.texte, sizeof(g_raisonLue));
+        raison_ = g_raisonLue;
+    }
+    g_raison.magie = 0;
 
     journal_.attacher(&g_memoireJournal);
     // Après une coupure de courant la mémoire est perdue : on repart de la copie en flash.
@@ -65,14 +94,21 @@ void Noyau::demarrer(const Identite& id) {
     tzset();
     configTzTime(SOCLE_FUSEAU, "pool.ntp.org", "time.google.com");
 
+    // Le chien de garde surveille la boucle à partir de son premier tour, pas pendant setup() : un démarrage
+    // long (migration d'un fichier, première écriture de l'historique) le déclenchait avant la fin, en boucle
+    // (démarrage n°61 du 17/12, 30 s après l'installation de la 1.9.3 : historique perdu).
     esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
-    esp_task_wdt_add(NULL);
 
-    journal('S', "Démarrage n°%u, cause : %s, %s %s%s", demarrage_, raison_, id_.nom, id_.version,
-            id_.legere ? " (léger)" : "");
+    journal('S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_, id_.nom, id_.version);
 }
 
 void Noyau::boucle() {
+    if (!surveille_) {
+        surveille_ = true;
+        esp_task_wdt_add(NULL);
+        uint32_t duree = millis();
+        if (duree > 20000UL) journal('W', "Démarrage long : %lu s avant le premier tour de boucle", duree / 1000);
+    }
     esp_task_wdt_reset();
     uint32_t maintenant = millis();
     for (size_t i = 0; i < ntaches_; i++) {
@@ -101,20 +137,16 @@ void Noyau::boucle() {
     }
 }
 
-// Le journal peut être écrit depuis d'autres tâches (mise à jour en ligne) : un verrou le protège.
-static SemaphoreHandle_t g_verrouJournal = nullptr;
-
 void Noyau::journal(char type, const char* fmt, ...) {
-    if (!g_verrouJournal) g_verrouJournal = xSemaphoreCreateMutex();
     char texte[JOURNAL_LONGUEUR + 16];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(texte, sizeof(texte), fmt, ap);
     va_end(ap);
-    xSemaphoreTake(g_verrouJournal, portMAX_DELAY);
+    verrouJournal(true);
     journal_.ajouter(type, texte, epoch(), millis());
     if (type == 'E') erreurRecente_ = true;
-    xSemaphoreGive(g_verrouJournal);
+    verrouJournal(false);
     Serial.printf("[%c] %s\n", type, texte);
 }
 
@@ -158,7 +190,9 @@ void Noyau::avantRedemarrage(Tache t) {
 }
 
 void Noyau::redemarrer(const char* raison, uint32_t delaiMs) {
-    journal('S', "Redémarrage : %s", raison);
+    // Pas de ligne ici : la raison est notée au démarrage suivant (voir g_raison).
+    strlcpy(g_raison.texte, raison ? raison : "", sizeof(g_raison.texte));
+    g_raison.magie = MAGIE_RAISON;
     redemarrageA_ = millis() + delaiMs;
     if (!redemarrageA_) redemarrageA_ = 1;
 }
@@ -194,9 +228,12 @@ void Noyau::definirEconome(bool on) {
 
 void Noyau::sauverJournal() {
     static LigneJournal copie[JOURNAL_FLASH_LIGNES];
+    verrouJournal(true);
     size_t n = journal_.copier(copie, JOURNAL_FLASH_LIGNES);
+    uint32_t dernier = journal_.dernier();
+    verrouJournal(false);
     socle_.putBytes("journal", copie, n * sizeof(LigneJournal));
-    journalSauve_ = journal_.dernier();
+    journalSauve_ = dernier;
     journalSauveMs_ = millis();
     erreurRecente_ = false;
 }

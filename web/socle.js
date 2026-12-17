@@ -154,7 +154,7 @@ function afficherModule() {
   $("p-secu").textContent = m.auth ? "Mot de passe défini" : "À définir";
   $("se-sess").hidden = !m.auth; $("se-n").textContent = plural(m.sessions || 0, "appareil") + " connecté" + ((m.sessions || 0) > 1 ? "s" : "") + " (10 au plus ; inutilisé 10 jours : déconnecté).";
   $("se-st").textContent = m.auth ? "Défini" : "Aucun"; $("se-st").className = "cst" + (m.auth ? " ok" : "");
-  $("mo-ver").textContent = m.version + (m.variante === "leger" ? " (légère)" : "");
+  $("mo-ver").textContent = m.version;
   $("mo-up").textContent = dureeTxt(m.uptime);
   $("mo-raison").textContent = m.raison || "—";
   $("mo-n").textContent = m.demarrages;
@@ -204,13 +204,12 @@ function afficherMaj() {
   $("u-ic").textContent = enCours ? "↓" : nouv ? "↑" : connu ? "✓" : "…";
   $("u-titre").textContent = enCours ? "Installation en cours…" : nouv ? "Nouvelle version disponible" : connu ? "Le module est à jour" : "Recherche d'une mise à jour…";
   $("u-ver").textContent = nouv || enCours ? (der ? der.tag_name.slice(1) : cur) : cur;
-  $("u-txt").textContent = "Installée : " + cur + (u.variante === "leger" ? " (version légère)" : "");
+  $("u-txt").textContent = "Installée : " + cur;
   const rel = rels.find(x => x.tag_name === "v" + (nouv ? der.tag_name.slice(1) : cur));
   $("u-notes").classList.toggle("hide", !rel && !String(u.etat).startsWith("erreur"));
   $("u-notes").innerHTML = String(u.etat).startsWith("erreur") ? '<span style="color:var(--hi)">' + esc(u.etat.slice(7)) + "</span>" : enCours ? "Ne coupez pas le courant : le module redémarre tout seul." : rel ? notesMd(rel.body) : "";
   $("u-bar").classList.toggle("hide", !enCours); $("u-bari").style.width = Math.max(0, u.progression) + "%";
   $("u-inst").classList.toggle("hide", !nouv || enCours); $("u-inst").textContent = nouv ? "Installer la version " + der.tag_name.slice(1) : "";
-  $("u-auto").checked = !!u.auto;
   $("u-fichier").textContent = "…-" + u.variante + ".bin";
   const sel = $("u-sel"), anciennes = rels.filter(x => x.tag_name !== "v" + cur && cmpVersions(x.tag_name, u.min) >= 0);
   const cle = anciennes.map(x => x.tag_name).join();
@@ -222,12 +221,12 @@ async function installerRel(rel, force) {
   if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Le module redémarre, puis installe la version (1 à 2 min)")) chargerMaj(false);
 }
 $("u-inst").onclick = () => { const v = $("u-ver").textContent, r = {tag_name: "v" + v}; if (v && confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) installerRel(r, false); };
-$("u-verif").onclick = () => { post("/api/maj/verifier", null, "Recherche sur GitHub…"); chargerMaj(true); };
-$("u-auto").onchange = e => post("/api/maj/auto", {on: e.target.checked ? 1 : 0}, e.target.checked ? "Mises à jour automatiques" : "Mises à jour à la demande");
+// La liste est lue par le téléphone : le module n'ouvre pas de connexion chiffrée pour une simple recherche.
+$("u-verif").onclick = () => { toast("Recherche sur GitHub…"); chargerMaj(true); };
 $("u-anc-go").onclick = async () => {
   const r = (REL || []).find(x => x.tag_name === $("u-sel").value); if (!r) return;
-  if (!confirm("Installer la version " + r.tag_name.slice(1) + " ? L'installation automatique sera désactivée.")) return;
-  await post("/api/maj/auto", {on: 0}); installerRel(r, true);
+  if (!confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) return;
+  installerRel(r, true);
 };
 $("u-file").onchange = () => { $("u-send").disabled = !$("u-file").files.length; };
 $("u-send").onclick = () => {
@@ -407,20 +406,19 @@ $("j-export").onclick = () => { const a = document.createElement("a"); a.href = 
 // ---------- démo (?demo) : un module fictif, pour voir l'application sans module
 function demoApi(chemin, opt) {
   const [p, qs] = chemin.split("?"), q = new URLSearchParams(qs || "");
-  const D = SOCLE._d || (SOCLE._d = {auto: true, mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: /[?&]verrou\b/.test(location.search), me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954", mqtt: true, t: 8.4, code: 3, jour: false, libelle: "Couvert", a: Math.round(Date.now() / 1000) - 600, erreur: ""}});
+  const D = SOCLE._d || (SOCLE._d = {mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: /[?&]verrou\b/.test(location.search), me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954", mqtt: true, t: 8.4, code: 3, jour: false, libelle: "Couvert", a: Math.round(Date.now() / 1000) - 600, erreur: ""}});
   const now = Math.round(Date.now() / 1000);
   if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
   const R = {
-    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, econome: !!D.eco, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0", auto: D.auto}, meteo: D.me},
+    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, econome: !!D.eco, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0"}, meteo: D.me},
     "/api/meteo": D.me,
-    "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, auto: D.auto, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
+    "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
     "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
       reseaux: [{ssid: "Livebox-Maison", rssi: -63, ouvert: false}, {ssid: "Livebox-Maison-Ext", rssi: -66, ouvert: false}, {ssid: "FreeWifi_secure", rssi: -74, ouvert: false}, {ssid: "Voisin-5G", rssi: -83, ouvert: false}]},
     "/api/mqtt": D.mq,
     "/api/journal": [{n: 1, t: "S", e: now - 108000, ms: 120, d: 14, x: "Démarrage n°14, cause : mise à jour"}, {n: 2, t: "S", e: now - 107990, ms: 4100, d: 14, x: "Wi-Fi connecté à « Livebox-Maison », -63 dBm (bon)"}, {n: 3, t: "E", e: now - 5400, ms: 0, d: 14, x: "MQTT : serveur injoignable"}],
   };
   if (opt && opt.method === "POST") {
-    if (p === "/api/maj/auto") D.auto = q.get("on") === "1";
     if (p === "/api/securite") { D.auth = true; D.cx = true; }
     if (p === "/api/econome") D.eco = q.get("on") === "1";
     if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon"), mqtt: q.get("mqtt") === "1"});

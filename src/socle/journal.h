@@ -54,7 +54,10 @@ class Journal {
     std::string json(uint32_t depuis, size_t max) const;
     // Même JSON, morceau par morceau (une ligne à la fois) : le journal entier ferait ~35 Ko d'un seul bloc,
     // introuvable quand la mémoire est morcelée (journal vide, voire plantage).
-    void ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie) const;
+    // `verrou(true)` / `verrou(false)` (facultatif) encadre chaque lecture du tampon : le noyau y prend le verrou du
+    // journal, que les autres tâches prennent pour écrire. L'envoi se fait hors du verrou.
+    void ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie,
+                    const std::function<void(bool)>& verrou = nullptr) const;
 
     // Copie des `n` lignes les plus récentes (pour la flash) et restauration après une coupure de courant.
     size_t copier(LigneJournal* sortie, size_t n) const;

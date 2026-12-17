@@ -30,7 +30,7 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
             const Identite& i = noyau().identite();
             std::string j =
                 "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
-                ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte(i.legere ? "leger" : "complet") +
+                ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
                 ",\"point_acces\":" + jsonTexte(i.pointAcces) +
                 ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
                 ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +

@@ -3,7 +3,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 // Météo extérieure : le module lit lui-même la température chez Open-Meteo (lecture sortante HTTPS, sans clé
-// ni compte, aucune ouverture vers l'extérieur), toutes les 30 min, pour l'afficher, la garder dans l'historique
+// ni compte, aucune ouverture vers l'extérieur), toutes les 2 h, pour l'afficher, la garder dans l'historique
 // de l'appareil et l'envoyer à Home Assistant.
 //
 // Réglages (socle) : me_actif, me_ville, me_lat, me_lon, me_mqtt. Le téléphone cherche la ville (géocodage

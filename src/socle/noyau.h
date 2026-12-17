@@ -22,7 +22,6 @@ struct Identite {
     const char* version;     // version du firmware, "1.0.0"
     const char* depot;       // dépôt GitHub des versions, "fquillerier/lvi-radiateurs"
     const char* pointAcces;  // point d'accès de première configuration, "LVI-Radiateurs"
-    bool legere;             // firmware léger (page de secours, pilotage par Home Assistant)
     // Clé publique (PEM, ECDSA P-256) des versions publiées : la mise à jour en ligne refuse tout fichier qui
     // n'est pas signé par la CI de l'appareil. nullptr : signature non exigée (seulement l'empreinte SHA-256).
     const char* clePublique;
@@ -42,6 +41,8 @@ class Noyau {
     // Journal (voir journal.h pour les types de ligne). printf : journal('S', "Wi-Fi : %s", ssid).
     void journal(char type, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
     Journal& journalBrut() { return journal_; }
+    // Verrou du journal (pour le lire depuis une autre tâche que celle qui écrit) : voir Journal::ecrireJson.
+    void verrouJournal(bool prendre);
 
     // Heure Unix (0 tant qu'elle n'est pas connue : elle vient d'Internet) et heure locale.
     uint32_t epoch() const;
@@ -103,6 +104,7 @@ class Noyau {
     uint32_t redemarrageA_ = 0;
     uint32_t journalSauve_ = 0, journalSauveMs_ = 0;
     bool erreurRecente_ = false;
+    bool surveille_ = false;  // boucle inscrite au chien de garde (au premier tour)
 };
 
 Noyau& noyau();

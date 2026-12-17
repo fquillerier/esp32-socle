@@ -57,7 +57,7 @@
       <div class="bar hide" id="u-bar"><i id="u-bari"></i></div>
       <button class="btn primary wide hide" id="u-inst">Installer</button>
       <button class="btn wide" id="u-verif">Rechercher maintenant</button>
-      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin-top:14px;text-align:left"><span><b style="font-weight:600">Installer automatiquement</b><br><span class="small">les nouvelles versions, dès leur publication</span></span><label class="sw"><input type="checkbox" id="u-auto"><span></span></label></div>
+      <p class="small" style="margin:10px 0 0">Les versions s'installent seulement quand vous le demandez : le module redémarre, puis installe (1 à 2 min).</p>
     </section>
     <details class="card fold" id="u-anc"><summary>Revenir à une autre version</summary>
       <select id="u-sel" aria-label="Version à installer" style="width:100%;margin-top:10px"></select>
@@ -149,7 +149,7 @@
     </section>
     <section class="card">
       <div class="chead"><div class="label">Météo extérieure</div><span class="cst" id="me-st">—</span></div>
-      <p class="small" style="margin:0 0 10px">Le module relève lui-même la température extérieure toutes les 30 min (en mode économe : à l'ouverture de l'accueil) (Open-Meteo, gratuit, sans compte) : affichée sur l'accueil, gardée dans l'historique et envoyée à Home Assistant.</p>
+      <p class="small" style="margin:0 0 10px">Le module relève lui-même la température extérieure toutes les 2 h (en mode économe : à l'ouverture de l'accueil) (Open-Meteo, gratuit, sans compte) : affichée sur l'accueil, gardée dans l'historique et envoyée à Home Assistant.</p>
       <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="me-actif"><span></span></label></div>
       <label class="fld">Ville<span class="row" style="flex-wrap:nowrap;gap:8px;margin:0"><input type="text" id="me-ville" maxlength="63" autocomplete="off" placeholder="ex. Meschers-sur-Gironde" style="flex:1"><button class="btn" id="me-cherche" style="margin:0;width:auto">Chercher</button></span></label>
       <div class="list" id="me-choix" style="margin:6px 0"></div>

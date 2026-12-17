@@ -10,13 +10,18 @@
 
 namespace socle {
 
-// Une seule requête sortante à la fois dans tout le module (météo, manifeste, téléchargement d'une version,
-// poignée de main MQTT chiffrée) : deux connexions chiffrées simultanées (~45 Ko chacune) épuisaient la mémoire.
+// Une seule connexion chiffrée à la fois dans tout le module (manifeste, téléchargement d'une version, session
+// MQTT chiffrée entière, pas seulement sa poignée de main) : deux connexions chiffrées simultanées (~45 Ko
+// chacune) épuisaient la mémoire.
 class JetonTls {
   public:
-    explicit JetonTls(uint32_t attenteMs, bool inutilise = true);
+    // `actif` faux : rien n'est pris (connexion non chiffrée), ok() reste faux.
+    explicit JetonTls(uint32_t attenteMs, bool actif = true);
     ~JetonTls();
     bool ok() const { return ok_; }
+    // Vrai si une requête attend le jeton : la connexion MQTT chiffrée, qui le garde toute sa session (~40 Ko de
+    // mémoire tant qu'elle est ouverte), se ferme alors pour le rendre, puis se rouvre plus tard.
+    static bool demande();
 
   private:
     bool ok_;

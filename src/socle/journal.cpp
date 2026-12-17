@@ -56,22 +56,32 @@ std::string Journal::json(uint32_t depuis, size_t max) const {
     return j;
 }
 
-void Journal::ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie) const {
+void Journal::ecrireJson(uint32_t depuis, size_t max, const std::function<void(const std::string&)>& sortie,
+                         const std::function<void(bool)>& verrou) const {
     sortie("[");
-    if (m_ && m_->seq > depuis) {
-        uint32_t premier = m_->seq - depuis > max ? m_->seq - (uint32_t)max + 1 : depuis + 1;
+    if (verrou) verrou(true);
+    uint32_t dernierSeq = m_ ? m_->seq : 0;
+    if (verrou) verrou(false);
+    if (m_ && dernierSeq > depuis) {
+        uint32_t premier = dernierSeq - depuis > max ? dernierSeq - (uint32_t)max + 1 : depuis + 1;
         bool sep = false;
-        for (uint32_t s = premier; s <= m_->seq; s++) {
-            const LigneJournal* l = ligne(s);
-            if (!l) continue;
+        for (uint32_t s = premier; s <= dernierSeq; s++) {
+            // Copie de la ligne sous le verrou, puis mise en forme et envoi sans le verrou : une autre tâche qui
+            // écrit au journal n'attend jamais le réseau.
+            LigneJournal l;
+            if (verrou) verrou(true);
+            const LigneJournal* p = ligne(s);
+            if (p) l = *p;
+            if (verrou) verrou(false);
+            if (!p) continue;
             char tete[96];
             snprintf(tete, sizeof(tete),
-                     "{\"n\":%lu,\"t\":\"%c\",\"e\":%lu,\"ms\":%lu,\"d\":%u,\"x\":", (unsigned long)l->seq,
-                     l->type > ' ' && l->type != '"' && l->type != '\\' ? l->type : '?', (unsigned long)l->epoch,
-                     (unsigned long)l->ms, (unsigned)l->demarrage);
+                     "{\"n\":%lu,\"t\":\"%c\",\"e\":%lu,\"ms\":%lu,\"d\":%u,\"x\":", (unsigned long)l.seq,
+                     l.type > ' ' && l.type != '"' && l.type != '\\' ? l.type : '?', (unsigned long)l.epoch,
+                     (unsigned long)l.ms, (unsigned)l.demarrage);
             std::string j = sep ? "," : "";
             j += tete;
-            j += jsonTexte(l->texte);
+            j += jsonTexte(l.texte);
             j += "}";
             sortie(j);
             sep = true;

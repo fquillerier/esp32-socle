@@ -47,9 +47,8 @@ void Reseau::demarrer() {
     g_wm.setConfigPortalTimeout(PORTAIL_S);
     g_wm.setConnectTimeout(20);
     g_wm.setSaveConfigCallback([] { noyau().journal('S', "Réseau Wi-Fi choisi depuis le point d'accès"); });
-    if (g_wm.autoConnect(id.pointAcces)) {
-        noyau().journal('S', "Wi-Fi : connecté à « %s »", WiFi.SSID().c_str());
-    } else {
+    // Connecté : la ligne complète (signal, IP, adresse) est écrite par boucle() ; rien ici, pour ne pas la doubler.
+    if (!g_wm.autoConnect(id.pointAcces)) {
         portailOuvert_ = true;
         portailMs_ = millis();
         noyau().journal('S', "Wi-Fi : réseau introuvable, point d'accès « %s » ouvert", id.pointAcces);
@@ -60,6 +59,7 @@ void Reseau::demarrer() {
 void Reseau::portail(bool ouvrir) {
     const Identite& id = noyau().identite();
     if (ouvrir && !portailOuvert_) {
+        web().arreter();  // le portail a son propre serveur sur le port 80
         g_wm.startConfigPortal(id.pointAcces);
         portailOuvert_ = true;
         portailMs_ = millis();
@@ -67,6 +67,7 @@ void Reseau::portail(bool ouvrir) {
     } else if (!ouvrir && portailOuvert_) {
         g_wm.stopConfigPortal();
         portailOuvert_ = false;
+        web().reprendre();
     }
 }
 
@@ -77,6 +78,7 @@ void Reseau::boucle() {
         // Le portail s'est refermé seul (délai) : on réessaie le réseau enregistré.
         if (!g_wm.getConfigPortalActive() && !g_wm.getWebPortalActive()) {
             portailOuvert_ = false;
+            web().reprendre();
             essaiMs_ = maintenant;
             WiFi.mode(WIFI_STA);
             WiFi.begin();
@@ -88,9 +90,14 @@ void Reseau::boucle() {
         if (portailOuvert_) portail(false);
         const Identite& id = noyau().identite();
         if (MDNS.begin(id.nom)) MDNS.addService("http", "tcp", 80);
-        noyau().journal('S', "Wi-Fi connecté à « %s », %d dBm (%s), IP %s, http://%s.local", WiFi.SSID().c_str(),
-                        WiFi.RSSI(), qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom);
-        if (!web().demarre()) web().demarrer();
+        if (!web().demarre())
+            web().demarrer();
+        else
+            web().reprendre();
+        // Une seule ligne pour le Wi-Fi et le serveur web (avant 0.20 : trois lignes à chaque démarrage).
+        noyau().journal('S', "Wi-Fi « %s », %d dBm (%s), IP %s, http://%s.local%s", WiFi.SSID().c_str(), WiFi.RSSI(),
+                        qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom,
+                        web().motDePasseDefini() ? ", mot de passe actif" : "");
         if (quandConnecte_) quandConnecte_();
     } else if (!c && etaitConnecte_) {
         essaiMs_ = maintenant;

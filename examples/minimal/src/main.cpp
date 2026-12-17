@@ -3,7 +3,7 @@
 
 #include "webui.h"  // généré : python3 outils/assembler.py ... --entete examples/minimal/src/webui.h
 
-static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/esp32-socle", "Exemple-Setup", false};
+static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/esp32-socle", "Exemple-Setup", nullptr};
 
 struct Releve {
     uint32_t t;

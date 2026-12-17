@@ -14,7 +14,7 @@ socle fournit le reste, identique partout :
 | Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
 | Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées | ✅ 0.5 |
-| Météo | température extérieure relevée par le module (Open-Meteo en HTTP simple, 30 min), accueil, historique, Home Assistant | ✅ 0.7 |
+| Météo | température extérieure relevée par le module (Open-Meteo en HTTP simple, toutes les 2 h), accueil, historique, Home Assistant | ✅ 0.7 |
 | Sécurité | actions (POST) acceptées seulement depuis l'application (en-tête X-Socle, contre les pages piégées), versions signées (ECDSA P-256) vérifiées avant installation | ✅ 0.9 |
 | Surveillance | contrôle du réseau toutes les 15 min (connexion libre, ping de la box), redémarrage après 30 min sans réseau (repris du spa) | ✅ 0.9 |
 | Sauvegarde | export et restauration des paramètres (fichier texte), sans historique, journal ni mots de passe | ✅ 0.9 |

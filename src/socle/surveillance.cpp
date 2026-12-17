@@ -20,6 +20,7 @@
 #endif
 
 #include "https.h"
+#include "journal.h"
 #include "noyau.h"
 
 namespace socle {
@@ -93,19 +94,6 @@ static void refus(size_t taille, uint32_t, const char*) {
     }
 }
 
-static void rapportPlantage() {
-    esp_reset_reason_t r = esp_reset_reason();
-    bool imprevu = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT ||
-                   r == ESP_RST_BROWNOUT;
-    if (imprevu && g_trace.magie == MAGIE_TRACE) {
-        g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
-        noyau().journal('W', "Juste avant (%s) : %s · mémoire %u Ko (minimum %u Ko), bloc %u Ko",
-                        noyau().raisonDemarrage(), g_trace.activite[0] ? g_trace.activite : "boucle principale",
-                        g_trace.tas / 1024, g_trace.tasMin / 1024, g_trace.bloc / 1024);
-    }
-    activite("démarrage");
-}
-
 // Signe de vie, gardé en mémoire flash pour survivre à un débranchement.
 struct Vie {
     uint32_t epoch, marche_s, tas, tasMin, bloc;
@@ -128,19 +116,51 @@ static String duree(uint32_t s) {
     return b;
 }
 
+// Marge restante de la pile de chaque tâche connue (plus petite marge depuis sa création). Une pile qui
+// déborde fait planter le module sans rapport avec la mémoire libre : jamais mesuré avant 0.20.
+static void journalPiles(bool seulementSiBasse) {
+    static const char* const TACHES[] = {"loopTask", "fond", "mqtt", "radio", "majverif", "maj"};
+    char ligne[JOURNAL_LONGUEUR];
+    size_t n = snprintf(ligne, sizeof(ligne), "Piles, marge :");
+    bool basse = false;
+    for (const char* nom : TACHES) {
+        TaskHandle_t h = xTaskGetHandle(nom);
+        if (!h) continue;
+        unsigned marge = (unsigned)uxTaskGetStackHighWaterMark(h);  // en octets sur l'ESP32
+        if (marge < 768) basse = true;
+        if (n < sizeof(ligne)) n += snprintf(ligne + n, sizeof(ligne) - n, " %s %u", nom, marge);
+    }
+    if (!seulementSiBasse || basse) noyau().journal(basse ? 'E' : 'S', "%s octets", ligne);
+}
+
+// Après un démarrage qui n'a pas été demandé : UNE ligne (avant 0.20, deux : « Démarrage imprévu » coupée à 120
+// caractères, puis « Juste avant »). Heure et durée : dernier signe de vie en flash (survit à un débranchement) ;
+// activité et mémoire : la trace en mémoire RTC si elle a survécu (plantage, chien de garde), sinon le signe de vie.
 static void rapportDemarrage() {
-    Vie v;
-    if (noyau().reglagesSocle().getBytes("vie", &v, sizeof(v)) != sizeof(v)) return;
-    // Un redémarrage demandé a déjà sa raison dans le journal.
-    if (esp_reset_reason() == ESP_RST_SW) return;
-    char quand[24] = "heure inconnue";
+    esp_reset_reason_t r = esp_reset_reason();
+    bool trace = g_trace.magie == MAGIE_TRACE && (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
+                                                  r == ESP_RST_WDT || r == ESP_RST_BROWNOUT);
+    g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
+    Vie v{};
+    bool vie = r != ESP_RST_SW && noyau().reglagesSocle().getBytes("vie", &v, sizeof(v)) == sizeof(v);
+    // Redémarrage demandé : sa raison est dans la ligne « Démarrage n° ».
+    if (r == ESP_RST_SW || (!vie && !trace)) {
+        activite("démarrage");
+        return;
+    }
+    char quand[48] = "";
     struct tm t;
-    if (v.epoch && noyau().heureLocale(v.epoch, t)) strftime(quand, sizeof(quand), "%d/%m à %H:%M", &t);
-    noyau().journal('W',
-                    "Démarrage imprévu (%s) : dernier signe de vie le %s après %s de fonctionnement, mémoire %u Ko "
-                    "(minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
-                    noyau().raisonDemarrage(), quand, duree(v.marche_s).c_str(), v.tas / 1024, v.tasMin / 1024,
-                    v.bloc / 1024, (int)v.rssi);
+    if (vie && v.epoch && noyau().heureLocale(v.epoch, t)) {
+        char h[20];
+        strftime(h, sizeof(h), "%d/%m %H:%M", &t);
+        snprintf(quand, sizeof(quand), " vu le %s après %s ·", h, duree(v.marche_s).c_str());
+    }
+    uint32_t tas = trace ? g_trace.tas : v.tas, tasMin = trace ? g_trace.tasMin : v.tasMin,
+             bloc = trace ? g_trace.bloc : v.bloc;
+    noyau().journal('W', "Imprévu :%s %s · mémoire %u Ko (min %u), bloc %u Ko · Wi-Fi %d dBm", quand,
+                    trace ? (g_trace.activite[0] ? g_trace.activite : "boucle principale") : "activité inconnue",
+                    tas / 1024, tasMin / 1024, bloc / 1024, vie ? (int)v.rssi : 0);
+    activite("démarrage");  // après la lecture de la trace
 }
 
 Surveillance& surveillance() {
@@ -196,7 +216,6 @@ void Surveillance::boucle() {
         debut = false;
         heap_caps_register_failed_alloc_callback(refus);
         rapportDemarrage();
-        rapportPlantage();
         ecrireVie();
         vieMs = bilanMs = maintenant;
     }
@@ -204,8 +223,14 @@ void Surveillance::boucle() {
         vieMs = maintenant;
         ecrireVie();
     }
+    static bool pilesVues = false;
+    if (!pilesVues && maintenant >= 600000UL) {  // 10 min après le démarrage : tout a tourné au moins une fois
+        pilesVues = true;
+        journalPiles(false);
+    }
     if (maintenant - bilanMs >= 6 * 3600000UL) {
         bilanMs = maintenant;
+        journalPiles(false);
         noyau().journal(
             'S', "Bilan : %s de fonctionnement, mémoire %u Ko (minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
             duree(maintenant / 1000).c_str(), ESP.getFreeHeap() / 1024, esp_get_minimum_free_heap_size() / 1024,
@@ -214,6 +239,11 @@ void Surveillance::boucle() {
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
+        static uint8_t pilesMin = 0;
+        if (++pilesMin >= 15) {  // toutes les 15 min : seulement si une marge passe sous 768 octets
+            pilesMin = 0;
+            journalPiles(true);
+        }
         if (g_refusNombre) {
             noyau().journal('E', "Mémoire : %u réservation(s) refusée(s), la première de %u octets (%s)",
                             (unsigned)g_refusNombre, (unsigned)g_refusTaille,

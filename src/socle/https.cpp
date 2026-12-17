@@ -5,16 +5,39 @@
 #include <WiFiClientSecure.h>
 #include <freertos/semphr.h>
 
+#include <memory>
+#include <new>
+
 #include "noyau.h"
 
 namespace socle {
+
+static portMUX_TYPE g_section = portMUX_INITIALIZER_UNLOCKED;
 
 static SemaphoreHandle_t verrouTls() {
     static SemaphoreHandle_t v = xSemaphoreCreateMutex();
     return v;
 }
 
-JetonTls::JetonTls(uint32_t attenteMs, bool) { ok_ = xSemaphoreTake(verrouTls(), pdMS_TO_TICKS(attenteMs)) == pdTRUE; }
+static volatile int g_enAttente = 0;
+
+JetonTls::JetonTls(uint32_t attenteMs, bool actif) {
+    ok_ = false;
+    if (!actif) return;  // connexion non chiffrée : pas de jeton
+    SemaphoreHandle_t v = verrouTls();
+    ok_ = xSemaphoreTake(v, 0) == pdTRUE;  // libre : pris tout de suite, sans se signaler
+    if (ok_ || !attenteMs) return;
+    // Occupé : on se signale, pour qu'une connexion MQTT chiffrée (qui garde le jeton toute sa session) le rende.
+    portENTER_CRITICAL(&g_section);
+    g_enAttente++;
+    portEXIT_CRITICAL(&g_section);
+    ok_ = xSemaphoreTake(v, pdMS_TO_TICKS(attenteMs)) == pdTRUE;
+    portENTER_CRITICAL(&g_section);
+    g_enAttente--;
+    portEXIT_CRITICAL(&g_section);
+}
+
+bool JetonTls::demande() { return g_enAttente > 0; }
 
 JetonTls::~JetonTls() {
     if (ok_) xSemaphoreGive(verrouTls());
@@ -60,8 +83,10 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         return false;
     }
     bool tls = url.startsWith("https://");
-    JetonTls jeton(60000);
-    if (!jeton.ok()) {
+    // Seules les connexions chiffrées prennent le jeton : la météo en HTTP simple (quelques Ko) ne fait plus
+    // attendre une mise à jour ni couper la connexion MQTT chiffrée.
+    JetonTls jeton(60000, tls);
+    if (tls && !jeton.ok()) {
         erreur = String(service) + " : une autre requête est en cours";
         return false;
     }
@@ -70,13 +95,22 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         return false;
     }
     activite(service);
-    WiFiClientSecure securise;
+    // Le client chiffré n'est construit que pour une adresse https:// (avant 0.20, il l'était à chaque relevé
+    // météo, dans la pile de 6 Ko de la tâche de fond).
+    WiFiClientSecure* securise = nullptr;
     WiFiClient simple;
     if (tls) {
-        securise.setInsecure();
-        securise.setHandshakeTimeout(20);
+        securise = new (std::nothrow) WiFiClientSecure();
+        if (!securise) {
+            erreur = String(service) + " : mémoire insuffisante" + memoire();
+            activite("");
+            return false;
+        }
+        securise->setInsecure();
+        securise->setHandshakeTimeout(20);
     }
-    WiFiClient& client = tls ? (WiFiClient&)securise : simple;
+    std::unique_ptr<WiFiClientSecure> libere(securise);
+    WiFiClient& client = tls ? (WiFiClient&)*securise : simple;
     HTTPClient http;
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
     http.setConnectTimeout(10000);
@@ -90,7 +124,7 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
     if (code != 200) {
         if (code < 0) {
             char msg[96] = "";
-            if (tls) securise.lastError(msg, sizeof(msg));
+            if (tls) securise->lastError(msg, sizeof(msg));
             // Messages courts : le journal garde 120 caractères par ligne.
             erreur = String(service) + " : " + (msg[0] ? String(msg) : HTTPClient::errorToString(code)) + memoire();
         } else {

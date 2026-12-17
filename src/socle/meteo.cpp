@@ -10,7 +10,9 @@
 
 namespace socle {
 
-static const uint32_t PERIODE = 30UL * 60 * 1000, REESSAI = 5UL * 60 * 1000, PREMIER = 20000;
+// Toutes les 2 h (0.20, au lieu de 30 min) : la température extérieure ne sert qu'à l'affichage, à l'historique et à
+// Home Assistant, pas à la régulation ; 4 fois moins de connexions réseau (DNS, TCP, HTTP) dans la tâche de fond.
+static const uint32_t PERIODE = 2UL * 3600 * 1000, REESSAI = 5UL * 60 * 1000, PREMIER = 20000;
 
 Meteo& meteo() {
     static Meteo m;
@@ -42,7 +44,8 @@ void Meteo::demander() {
     prochain_ = 0;
 }
 
-bool Meteo::disponible() const { return aReleve_ && millis() - releveMs_ < 2UL * 3600 * 1000; }
+// Valable 5 h : deux relevés de 2 h peuvent manquer (avec leurs nouveaux essais) avant que la valeur disparaisse.
+bool Meteo::disponible() const { return aReleve_ && millis() - releveMs_ < 5UL * 3600 * 1000; }
 
 void Meteo::declarerMqtt() {
     Mqtt& q = mqtt();
