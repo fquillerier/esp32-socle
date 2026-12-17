@@ -80,6 +80,7 @@ class Web {
     int sessions() const;
 
   private:
+    volatile bool occupe_ = false;
     struct Route {
         String chemin;
         HTTPMethod methode;
