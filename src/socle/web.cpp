@@ -35,8 +35,10 @@ void Web::demarrer(uint16_t port) {
 
     route("/api/journal", HTTP_GET, [this] {
         uint32_t depuis = a("depuis") ? strtoul(arg("depuis").c_str(), nullptr, 10) : 0;
-        fluxJson([depuis](Flux& j) {
-            noyau().journalBrut().ecrireJson(depuis, JOURNAL_LIGNES, [&j](const std::string& m) { j += m; });
+        size_t n = a("n") ? (size_t)atoi(arg("n").c_str()) : JOURNAL_LIGNES;  // ?n=5 : les 5 dernières lignes
+        if (n < 1 || n > JOURNAL_LIGNES) n = JOURNAL_LIGNES;
+        fluxJson([depuis, n](Flux& j) {
+            noyau().journalBrut().ecrireJson(depuis, n, [&j](const std::string& m) { j += m; });
         });
     });
     route("/api/journal/note", HTTP_POST, [this] {

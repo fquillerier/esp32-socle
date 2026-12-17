@@ -42,8 +42,6 @@
       <a data-go="reseau"><span class="lt">Réseau Wi-Fi</span><span class="lv" id="p-reseau"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="ha"><span class="lt">Home Assistant</span><span class="lv" id="p-ha"></span><span class="chev" aria-hidden="true">›</span></a>
       <a data-go="secu"><span class="lt">Sécurité</span><span class="lv" id="p-secu"></span><span class="chev" aria-hidden="true">›</span></a>
-      <a data-go="journal"><span class="lt">Journal</span><span class="lv" id="p-journal"></span><span class="chev" aria-hidden="true">›</span></a>
-      <a data-go="dep"><span class="lt">Dépannage</span><span class="lv" id="p-dep">🔒</span><span class="chev" aria-hidden="true">›</span></a>
     </div>
   </section>
 
@@ -178,8 +176,14 @@
       <div class="small" id="mo-memtxt" style="margin-top:6px">—</div>
     </section>
     <section class="card">
-      <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Mode économe</div><label class="sw"><input type="checkbox" id="mo-eco"><span></span></label></div>
-      <p class="small" style="margin:8px 0 0">Pour un module piloté par Home Assistant, qui garde lui-même l'historique : plus d'historique ni d'écoute radio, et la météo n'est relevée qu'à l'ouverture de l'accueil (au plus une fois par quart d'heure). Le pilotage, le programme et les réglages restent identiques.</p>
+      <div class="row" style="justify-content:space-between;margin:0 0 6px"><div class="label" style="margin:0">Journal</div><a class="lnk" data-go="journal">Tout voir</a></div>
+      <div id="mo-journal"><p class="small" style="margin:0">Chargement…</p></div>
+    </section>
+<!--APPAREIL:MODULE-->
+    <section class="card" id="mo-eco-carte">
+      <div class="row" style="justify-content:space-between"><div class="label" style="margin:0">Optimisé pour Home Assistant</div><label class="sw"><input type="checkbox" id="mo-eco"><span></span></label></div>
+      <p class="small" style="margin:8px 0 0">Home Assistant garde l'historique et la météo : le module arrête les siens (et l'espion), et ne relève la météo qu'à l'ouverture de l'accueil, pour l'affichage. Le pilotage, le programme, les alertes, l'énergie envoyée à Home Assistant et toute l'application restent identiques, même si Home Assistant est déconnecté.</p>
+      <p class="small" id="mo-eco-conseil" style="margin:8px 0 0;color:var(--warm)" hidden>Home Assistant est connecté : activez ce mode pour alléger le module.</p>
     </section>
     <section class="card">
       <div class="label">Sauvegarde des paramètres</div>
@@ -190,8 +194,8 @@
   </section>
 
   <!-- Journal -->
-  <section class="view" id="v-journal" data-retour="plus">
-    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Journal</h2></div>
+  <section class="view" id="v-journal" data-retour="module">
+    <div class="phead"><a class="back" data-go="module" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Journal</h2></div>
     <section class="card">
       <div class="lrow"><input type="text" id="j-note" maxlength="100" placeholder="Ajouter une note (ce que vous venez de faire)" style="flex:1;min-width:0"><button class="btn primary" id="j-ok" style="margin:0">Noter</button></div>
       <div class="row" style="margin-top:10px"><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
@@ -199,19 +203,6 @@
     <section class="card"><div id="j-lignes"><p class="small" style="margin:0">Chargement…</p></div></section>
   </section>
 
-  <!-- Dépannage (protégé par le code 0000) -->
-  <section class="view" id="v-dep" data-retour="plus">
-    <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Dépannage</h2><button class="pill hide" id="dep-ferme">Verrouiller</button></div>
-    <section class="card" id="dep-verrou">
-      <div class="label">Accès protégé</div>
-      <p class="small" style="margin:0 0 10px">Le dépannage peut agir directement sur l'appareil : entrez le code d'accès.</p>
-      <div class="lrow"><input type="password" id="dep-code" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="Code" aria-label="Code d'accès" style="flex:1;min-width:0"><button class="btn primary" id="dep-ok" style="margin:0">Ouvrir</button></div>
-      <div class="small" id="dep-err" style="margin-top:6px;color:var(--warm)"></div>
-    </section>
-    <div id="dep-corps" hidden>
-<!--APPAREIL:DEPANNAGE-->
-    </div>
-  </section>
 </main>
 
 

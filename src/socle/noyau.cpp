@@ -164,8 +164,8 @@ void Noyau::definirEconome(bool on) {
     if (on == econome_) return;
     econome_ = on;
     socle_.putBool("econome", on);
-    journal('S', on ? "Mode économe activé : ni historique, ni écoute radio, météo à l'ouverture de l'accueil"
-                    : "Mode économe désactivé");
+    journal('S', on ? "Optimisé pour Home Assistant : ni historique, ni espion, météo à l'ouverture de l'accueil"
+                    : "Optimisé pour Home Assistant désactivé");
     for (auto& f : economeCb_) f(on);
 }
 

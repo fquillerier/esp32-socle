@@ -86,12 +86,12 @@ window.addEventListener("click", e => {
   e.preventDefault(); e.stopPropagation(); connexion(t);
 }, true);
 
-// ---------- mode économe : la météo est relevée à l'ouverture de l'accueil (le module limite à une fois par 15 min)
+// ---------- optimisé pour Home Assistant (« économe » dans le code) : la météo est relevée à l'ouverture de l'accueil (le module limite à une fois par 15 min)
 function meteoAccueil() { if (SOCLE.demo || !(SOCLE.module && SOCLE.module.econome)) return; fetch("/api/meteo/accueil").catch(() => {}); }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home") meteoAccueil(); });
 $("mo-eco").onchange = async e => {
   const on = e.target.checked;
-  if (await post("/api/econome", {on: on ? 1 : 0}, on ? "Mode économe activé" : "Mode économe désactivé")) chargerModule();
+  if (await post("/api/econome", {on: on ? 1 : 0}, on ? "Optimisé pour Home Assistant" : "Mode normal")) chargerModule();
   else e.target.checked = !on;
 };
 
@@ -108,7 +108,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", appliquerT
 $("theme").onclick = e => { const b = e.target.closest("button"); if (!b) return; try { localStorage.setItem("theme", b.dataset.t); } catch (x) {} appliquerTheme(); };
 
 // ---------- navigation
-Object.assign(SOCLE.onglets, {maj: "plus", reseau: "plus", wifi: "plus", ha: "plus", secu: "plus", appli: "plus", module: "plus", journal: "plus", dep: "plus"});
+Object.assign(SOCLE.onglets, {maj: "plus", reseau: "plus", wifi: "plus", ha: "plus", secu: "plus", appli: "plus", module: "plus", journal: "plus"});
 function show(v) {
   if (!$("v-" + v)) v = "home";
   SOCLE.vue = v;
@@ -116,7 +116,7 @@ function show(v) {
   document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("act", a.dataset.tab === (SOCLE.onglets[v] || "home")));
   scrollTo(0, 0);
   if (v === "home") meteoAccueil();
-  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, dep: depVerrou, module: () => afficherModule(), appli: chargerMeteo}[v];
+  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: () => { afficherModule(); chargerJournalMini(); }, appli: chargerMeteo}[v];
   if (f) f(true);
   if (SOCLE.surVue[v]) SOCLE.surVue[v]();
 }
@@ -140,6 +140,8 @@ function afficherModule() {
   $("title").textContent = m.titre; document.title = m.titre;
   afficherMeteo(m.meteo);
   if (document.activeElement !== $("mo-eco")) $("mo-eco").checked = !!m.econome;
+  $("mo-eco-carte").hidden = !(m.mqtt && m.mqtt.actif) && !m.econome;
+  $("mo-eco-conseil").hidden = !(m.mqtt && m.mqtt.connecte && !m.econome);
   document.body.classList.toggle("econome", !!m.econome);
   if (m.econome && !SOCLE._ecoDemande) { SOCLE._ecoDemande = true; meteoAccueil(); }
   const u = m.maj || {}, nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
@@ -151,14 +153,15 @@ function afficherModule() {
   $("p-secu").textContent = m.auth ? "Mot de passe défini" : "À définir";
   $("se-sess").hidden = !m.auth; $("se-n").textContent = plural(m.sessions || 0, "appareil") + " connecté" + ((m.sessions || 0) > 1 ? "s" : "") + " (10 au plus ; inutilisé 10 jours : déconnecté).";
   $("se-st").textContent = m.auth ? "Défini" : "Aucun"; $("se-st").className = "cst" + (m.auth ? " ok" : "");
-  $("p-dep").textContent = depOuvert() ? "ouvert" : "🔒";
   $("mo-ver").textContent = m.version + (m.variante === "leger" ? " (légère)" : "");
   $("mo-up").textContent = dureeTxt(m.uptime);
   $("mo-raison").textContent = m.raison || "—";
   $("mo-n").textContent = m.demarrages;
   const pct = m.tas_total ? Math.round(100 * (1 - m.tas / m.tas_total)) : 0;
   $("mo-mem").style.width = pct + "%";
-  $("mo-memst").textContent = m.bloc >= 45000 ? "bonne" : "juste";
+  // Santé de la mémoire : le minimum atteint depuis le démarrage (c'est lui qui annonce un plantage), pas le plus
+  // grand bloc libre (qui ne compte plus que pour une mise à jour, et celle-ci redémarre le module s'il manque).
+  $("mo-memst").textContent = m.tas_min >= 30720 ? "bonne" : m.tas_min >= 15360 ? "juste" : "basse";
   $("mo-memtxt").textContent = Math.round(m.tas / 1024) + " Ko libres (minimum " + Math.round(m.tas_min / 1024) + " Ko), plus grand bloc " + Math.round(m.bloc / 1024) + " Ko";
 }
 $("mo-reboot").onclick = () => { if (confirm("Redémarrer le module ? Les réglages sont gardés.")) post("/api/redemarrer", null, "Redémarrage…"); };
@@ -379,8 +382,12 @@ $("se-tous").onclick = async () => { if (confirm("Déconnecter tous les appareil
 let JOURNAL = [];
 async function chargerJournal() {
   try { JOURNAL = await api("/api/journal"); } catch (e) { return; }
-  $("p-journal").textContent = JOURNAL.length ? plural(JOURNAL.length, "ligne") : "";
   $("j-lignes").innerHTML = JOURNAL.length ? JOURNAL.slice().reverse().map(l => '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>").join("") : '<p class="small" style="margin:0">Vide.</p>';
+}
+// Les 5 dernières lignes, pour la page État du module (le module n'en envoie pas plus).
+async function chargerJournalMini() {
+  let L; try { L = await api("/api/journal?n=5"); } catch (e) { return; }
+  $("mo-journal").innerHTML = L.length ? L.slice().reverse().map(l => '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>").join("") : '<p class="small" style="margin:0">Aucune ligne.</p>';
 }
 function journalTexte() { return JOURNAL.map(l => (l.e ? new Date(l.e * 1000).toLocaleString("fr-FR") : "démarrage " + l.d + " +" + Math.round(l.ms / 1000) + " s") + " [" + l.t + "] " + l.x).join("\n") + "\n"; }
 $("j-ok").onclick = async () => { const x = $("j-note").value.trim(); if (!x) return; if (await post("/api/journal/note", {x}, "Noté")) { $("j-note").value = ""; chargerJournal(); } };
@@ -395,18 +402,6 @@ function copierTexte(t) {
 }
 $("j-copier").onclick = async () => { try { await copierTexte(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible : utilisez Exporter"); } };
 $("j-export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([journalTexte()], {type: "text/plain"})); a.download = "journal-" + (SOCLE.module ? SOCLE.module.nom : "module") + ".txt"; a.click(); };
-
-// ---------- dépannage (code 0000, gardé le temps de l'onglet)
-function depOuvert() { try { return sessionStorage.getItem("depok") === "1"; } catch (e) { return !!SOCLE.depOk; } }
-function depVerrou() {
-  const ok = depOuvert();
-  $("dep-verrou").style.display = ok ? "none" : ""; $("dep-corps").hidden = !ok; $("dep-ferme").classList.toggle("hide", !ok);
-  if (!ok) { $("dep-code").value = ""; $("dep-err").textContent = ""; }
-  if (ok && SOCLE.surDepannage) SOCLE.surDepannage();
-}
-$("dep-ok").onclick = () => { if ($("dep-code").value === "0000") { try { sessionStorage.setItem("depok", "1"); } catch (e) {} SOCLE.depOk = true; depVerrou(); afficherModule(); } else $("dep-err").textContent = "Code incorrect."; };
-$("dep-code").onkeydown = e => { if (e.key === "Enter") $("dep-ok").click(); };
-$("dep-ferme").onclick = () => { try { sessionStorage.removeItem("depok"); } catch (e) {} SOCLE.depOk = false; depVerrou(); afficherModule(); };
 
 // ---------- démo (?demo) : un module fictif, pour voir l'application sans module
 function demoApi(chemin, opt) {
@@ -436,4 +431,4 @@ function demoApi(chemin, opt) {
 // ---------- démarrage
 appliquerTheme();
 chargerModule();
-setInterval(() => { chargerModule(); if (SOCLE.vue === "journal") chargerJournal(); }, 10000);
+setInterval(() => { chargerModule(); if (SOCLE.vue === "journal") chargerJournal(); if (SOCLE.vue === "module") chargerJournalMini(); }, 10000);
