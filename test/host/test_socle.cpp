@@ -8,7 +8,6 @@
 #include "socle/historique.h"
 #include "socle/journal.h"
 #include "socle/json.h"
-#include "socle/meteo_lecture.h"
 #include "socle/textes.h"
 #include "socle/version.h"
 
@@ -55,20 +54,6 @@ int main() {
     }
 
     {
-        std::string r =
-            "{\"latitude\":45.6,\"current_units\":{\"temperature_2m\":\"°C\",\"weather_code\":\"wmo code\"},"
-            "\"current\":{\"time\":\"2026-12-14T19:45\",\"interval\":900,\"temperature_2m\": -2.4,"
-            "\"weather_code\":61,\"is_day\":0}}";
-        MeteoActuelle m;
-        CHECK(lireOpenMeteo(r, m) && m.temperature < -2.39f && m.temperature > -2.41f && m.code == 61 && !m.jour,
-              "météo : %.2f %d %d", m.temperature, m.code, m.jour);
-        CHECK(std::string(libelleMeteo(61)) == "Pluie" && std::string(libelleMeteo(3)) == "Couvert" &&
-                  std::string(libelleMeteo(-1)).empty(),
-              "libellés météo");
-        MeteoActuelle v;
-        CHECK(!lireOpenMeteo("{\"error\":true,\"reason\":\"x\"}", v) &&
-                  !lireOpenMeteo("{\"current\":{\"temperature_2m\":\"x\"}}", v),
-              "météo illisible refusée");
         float f;
         CHECK(jsonLireNombre("{\"a\":{\"b\":12.5}}", "a", "b", f) && f == 12.5f &&
                   !jsonLireNombre("{\"b\":1}", "a", "b", f),

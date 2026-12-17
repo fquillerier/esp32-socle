@@ -87,9 +87,8 @@ window.addEventListener("click", e => {
   e.preventDefault(); e.stopPropagation(); connexion(t);
 }, true);
 
-// ---------- optimisé pour Home Assistant (« économe » dans le code) : la météo est relevée à l'ouverture de l'accueil (le module limite à une fois par 15 min)
-function meteoAccueil() { if (SOCLE.demo || !(SOCLE.module && SOCLE.module.econome)) return; fetch("/api/meteo/accueil").catch(() => {}); }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home") meteoAccueil(); });
+// ---------- optimisé pour Home Assistant (« économe » dans le code)
+document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo); });
 $("mo-eco").onchange = async e => {
   const on = e.target.checked;
   if (await post("/api/econome", {on: on ? 1 : 0}, on ? "Optimisé pour Home Assistant" : "Mode normal")) chargerModule();
@@ -116,7 +115,7 @@ function show(v) {
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
   document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("act", a.dataset.tab === (SOCLE.onglets[v] || "home")));
   scrollTo(0, 0);
-  if (v === "home") meteoAccueil();
+  if (v === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo);
   const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: () => { afficherModule(); chargerJournalMini(); }, appli: chargerMeteo}[v];
   if (f) f(true);
   if (SOCLE.surVue[v]) SOCLE.surVue[v]();
@@ -144,7 +143,6 @@ function afficherModule() {
   $("mo-eco-carte").hidden = !(m.mqtt && m.mqtt.actif) && !m.econome;
   $("mo-eco-conseil").hidden = !(m.mqtt && m.mqtt.connecte && !m.econome);
   document.body.classList.toggle("econome", !!m.econome);
-  if (m.econome && !SOCLE._ecoDemande) { SOCLE._ecoDemande = true; meteoAccueil(); }
   const u = m.maj || {}, nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
   $("p-maj").innerHTML = nouv ? '<span class="w">' + esc(m.version) + " → " + esc(u.derniere) + "</span>" : esc(m.version);
   $("p-dot").classList.toggle("hide", !nouv);
@@ -313,23 +311,60 @@ function wxIcone(c, jour) {
 }
 // Carte météo en bas de l'accueil (déplacée là au démarrage).
 (() => { const h = $("v-home"), w = $("wx"); if (h && w) h.appendChild(w); })();
-function afficherMeteo(me) {
-  const ok = me && me.actif && typeof me.t === "number";
-  $("wx").classList.toggle("hide", !ok);
-  if (!ok) return;
-  $("wxIcon").innerHTML = WX_ICONS[wxIcone(me.code, me.jour)];
-  $("wxTxt").innerHTML = "Extérieur : <b>" + f1(me.t) + " °C</b>" + (me.libelle ? " · " + esc(me.libelle) : "") + (me.ville ? " · " + esc(me.ville.split(",")[0]) : "");
+function libelleMeteo(c) {
+  if (c === 0) return "Dégagé";
+  if (c === 1 || c === 2) return "Partiellement nuageux";
+  if (c === 3) return "Couvert";
+  if (c === 45 || c === 48) return "Brouillard";
+  if (c >= 51 && c <= 57) return "Bruine";
+  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return "Pluie";
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return "Neige";
+  if (c >= 95) return "Orage";
+  return "";
+}
+// Météo lue par le téléphone chez Open-Meteo (comme le spa) : le module ne garde que le lieu. Gardée 30 min
+// sur ce téléphone pour ne pas relire à chaque actualisation.
+const METEO_CACHE = 30 * 60 * 1000;
+async function lireMeteo(me) {
+  if (SOCLE.demo) return {t: 8.4, code: 3, jour: false, a: Date.now() - 600000};
+  const cle = me.lat + "," + me.lon;
+  let c = null; try { c = JSON.parse(localStorage.getItem("meteo") || "null"); } catch (e) {}
+  if (c && c.cle === cle && Date.now() - c.a < METEO_CACHE) return c;
+  if (SOCLE._meteoEnCours) return c && c.cle === cle ? c : null;
+  SOCLE._meteoEnCours = true;
+  try {
+    const r = await fetch("https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&timezone=auto&latitude=" + encodeURIComponent(me.lat) + "&longitude=" + encodeURIComponent(me.lon));
+    const d = await r.json(), cur = d && d.current;
+    if (!cur || typeof cur.temperature_2m !== "number") throw new Error("réponse illisible");
+    c = {cle, t: cur.temperature_2m, code: typeof cur.weather_code === "number" ? cur.weather_code : -1, jour: cur.is_day !== 0, a: Date.now()};
+    try { localStorage.setItem("meteo", JSON.stringify(c)); } catch (e) {}
+    SOCLE.meteoErreur = "";
+    return c;
+  } catch (e) {
+    SOCLE.meteoErreur = "Open-Meteo injoignable depuis ce téléphone";
+    return c && c.cle === cle && Date.now() - c.a < 5 * 3600 * 1000 ? c : null;
+  } finally { SOCLE._meteoEnCours = false; }
+}
+async function afficherMeteo(me) {
+  const actif = me && me.actif && me.lat;
+  const w = actif ? await lireMeteo(me) : null;
+  $("wx").classList.toggle("hide", !w);
+  if (!w) return;
+  const lib = libelleMeteo(w.code);
+  $("wxIcon").innerHTML = WX_ICONS[wxIcone(w.code, w.jour)];
+  $("wxTxt").innerHTML = "Extérieur : <b>" + f1(w.t) + " °C</b>" + (lib ? " · " + esc(lib) : "") + (me.ville ? " · " + esc(me.ville.split(",")[0]) : "");
 }
 SOCLE.meChoix = null;
 async function chargerMeteo() {
   let me; try { me = await api("/api/meteo"); } catch (e) { return; }
-  $("me-actif").checked = me.actif; $("me-mqtt").checked = me.mqtt; $("me-ville").value = "";
+  $("me-actif").checked = me.actif; $("me-ville").value = "";
   $("me-choix").innerHTML = "";
   SOCLE.meChoix = me.lat ? {ville: me.ville, lat: me.lat, lon: me.lon} : null;
   $("me-lieu").textContent = SOCLE.meChoix ? "Lieu : " + me.ville : "Aucune ville choisie.";
-  $("me-st").textContent = !me.actif ? "Désactivée" : typeof me.t === "number" ? f1(me.t) + " °C" : me.erreur ? "Erreur" : "En attente";
-  $("me-st").className = "cst" + (me.actif && typeof me.t === "number" ? " ok" : "");
-  $("me-info").textContent = me.erreur ? "Dernier essai : " + me.erreur : me.a ? "Relevé à " + heureTxt(me.a) + "." : "";
+  const w = me.actif && me.lat ? await lireMeteo(me) : null;
+  $("me-st").textContent = !me.actif ? "Désactivée" : w ? f1(w.t) + " °C" : SOCLE.meteoErreur ? "Erreur" : "En attente";
+  $("me-st").className = "cst" + (w ? " ok" : "");
+  $("me-info").textContent = !me.actif ? "" : SOCLE.meteoErreur && !w ? SOCLE.meteoErreur + "." : w ? "Lue par ce téléphone à " + heureTxt(Math.round(w.a / 1000)) + "." : "";
 }
 async function chercherVille(q) {
   if (SOCLE.demo) return [{name: "Meschers-sur-Gironde", admin1: "Nouvelle-Aquitaine", country: "France", latitude: 45.5583, longitude: -0.9542}];
@@ -351,7 +386,7 @@ $("me-ville").onkeydown = e => { if (e.key === "Enter") $("me-cherche").click();
 $("me-ok").onclick = async () => {
   const c = SOCLE.meChoix;
   if ($("me-actif").checked && !c) { toast("Choisissez d'abord une ville"); return; }
-  if (await post("/api/meteo", {actif: $("me-actif").checked ? 1 : 0, ville: c ? c.ville : "", lat: c ? c.lat : "", lon: c ? c.lon : "", mqtt: $("me-mqtt").checked ? 1 : 0}, "Enregistré"))
+  if (await post("/api/meteo", {actif: $("me-actif").checked ? 1 : 0, ville: c ? c.ville : "", lat: c ? c.lat : "", lon: c ? c.lon : ""}, "Enregistré"))
     setTimeout(() => { chargerMeteo(); chargerModule(); }, 4000);
 };
 
@@ -406,7 +441,7 @@ $("j-export").onclick = () => { const a = document.createElement("a"); a.href = 
 // ---------- démo (?demo) : un module fictif, pour voir l'application sans module
 function demoApi(chemin, opt) {
   const [p, qs] = chemin.split("?"), q = new URLSearchParams(qs || "");
-  const D = SOCLE._d || (SOCLE._d = {mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: /[?&]verrou\b/.test(location.search), me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954", mqtt: true, t: 8.4, code: 3, jour: false, libelle: "Couvert", a: Math.round(Date.now() / 1000) - 600, erreur: ""}});
+  const D = SOCLE._d || (SOCLE._d = {mq: {actif: true, connecte: true, hote: "mqtt.maison.fr", port: 8883, util: "module", aMdp: true, tls: true, prefixe: "homeassistant", sujet: "demo", erreur: ""}, auth: /[?&]verrou\b/.test(location.search), me: {actif: true, ville: "Meschers-sur-Gironde, Nouvelle-Aquitaine, France", lat: "45.558", lon: "-0.954"}});
   const now = Math.round(Date.now() / 1000);
   if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
   const R = {
@@ -421,7 +456,7 @@ function demoApi(chemin, opt) {
   if (opt && opt.method === "POST") {
     if (p === "/api/securite") { D.auth = true; D.cx = true; }
     if (p === "/api/econome") D.eco = q.get("on") === "1";
-    if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon"), mqtt: q.get("mqtt") === "1"});
+    if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon")});
     return Promise.resolve({ok: true});
   }
   return Promise.resolve(R[p] || {});

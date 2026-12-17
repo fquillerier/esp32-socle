@@ -66,12 +66,12 @@ class Noyau {
     void redemarrer(const char* raison, uint32_t delaiMs = 800);
     bool redemarrageDemande() const { return redemarrageA_ != 0; }
 
-    // Mode économe (Plus › Module) : pour un module piloté par Home Assistant. Le socle ne relève plus la météo
-    // toutes les 30 min (seulement à l'ouverture de l'accueil) ; l'appareil coupe ce qui ne sert qu'à l'application
-    // (historique, écoute radio…) dans son rappel.
+    // Mode économe (Plus › Module) : pour un module piloté par Home Assistant. L'appareil coupe ce qui ne sert qu'à
+    // l'application (historique, écoute radio…) dans son rappel.
     bool econome() const { return econome_; }
-    // Tâche de fond commune (6 Ko, créée une fois) : petits travaux lents hors de la boucle (relevé météo, contrôle
-    // du serveur web), l'un après l'autre. Faux si la file (4 travaux) est pleine ou la tâche impossible à créer.
+    // Tâche de fond commune (6 Ko, créée une fois) : petits travaux lents hors de la boucle (contrôle du serveur
+    // web, lecture du manifeste), l'un après l'autre. Faux si la file (4 travaux) est pleine ou la tâche impossible à
+    // créer.
     bool enFond(void (*travail)());
     void definirEconome(bool on);
     void quandEconome(std::function<void(bool)> f) { economeCb_.push_back(f); }
