@@ -105,7 +105,9 @@ int main() {
         CHECK(j2.dernier() == 2 && strcmp(j2.ligne(2)->texte, "erreur \"x\"") == 0, "repris après redémarrage");
         // Tampon plein : les plus anciennes disparaissent
         for (int i = 0; i < 250; i++) j2.ajouter('S', "x", 0, i);
-        CHECK(j2.dernier() == 252 && j2.ligne(1) == nullptr && j2.ligne(60) != nullptr, "circulaire");
+        CHECK(j2.dernier() == 252 && j2.ligne(252 - JOURNAL_LIGNES) == nullptr &&
+                  j2.ligne(252 - JOURNAL_LIGNES + 1) != nullptr,
+              "circulaire");
         CHECK(j2.json(0, 5).find("\"n\":248") != std::string::npos, "les 5 plus récentes");
         // Copie flash et restauration après coupure
         static LigneJournal copie[30];
