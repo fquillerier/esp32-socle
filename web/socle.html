@@ -199,7 +199,9 @@
     <div class="phead"><a class="back" data-go="module" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Journal</h2></div>
     <section class="card">
       <div class="lrow"><input type="text" id="j-note" maxlength="100" placeholder="Ajouter une note (ce que vous venez de faire)" style="flex:1;min-width:0"><button class="btn primary" id="j-ok" style="margin:0">Noter</button></div>
-      <div class="row" style="margin-top:10px"><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="j-pause" style="margin:0">Pause</button><button class="btn" id="j-effacer" style="margin:0">Effacer</button><button class="btn" id="j-copier" style="margin:0">Copier</button><button class="btn" id="j-export" style="margin:0">Exporter</button></div>
+      <div class="seg f3" id="j-filtre" style="margin-top:10px"><button data-f="tout" class="sel">Tout</button><button data-f="EW">Alertes</button><button data-f="E">Erreurs</button></div>
+      <p class="small" style="margin:8px 0 0">Tout ce que le module garde, puis chaque nouvelle ligne au fil de l'eau, tant que cette page reste ouverte. <span id="j-compte"></span></p>
     </section>
     <section class="card"><div id="j-lignes"><p class="small" style="margin:0">Chargement…</p></div></section>
   </section>

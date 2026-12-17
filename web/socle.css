@@ -454,6 +454,7 @@ html.dark{--eco-bg:#1b2a4a;--eco:#9cbcff;--frost-bg:#0c2c3d;--frost:#8fd3ff}
 .bars{display:inline-flex;gap:2px;align-items:flex-end}.bars i{width:4px;background:var(--line);border-radius:1px}.bars i.on{background:var(--accent)}
 .tag{font-size:11px;font-weight:700;color:var(--accent);background:var(--accent-bg);border-radius:999px;padding:2px 8px}
 .pwrow{display:flex;gap:8px;padding:0 2px 12px;border-bottom:1px solid var(--line)}.pwrow input{flex:1;min-width:0}
+.jsep{font-size:12px;color:var(--muted);text-align:center;padding:6px 0;border-bottom:1px dashed var(--line)}
 .jl{font-family:var(--mono);font-size:12px;padding:6px 0;border-bottom:1px solid var(--line);word-break:break-word}.jl b{display:inline-block;min-width:16px}.jl.E{color:var(--hi)}
 .prog{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:10px}.prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
 .ver{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.ver small{display:block;color:var(--muted);font-size:12px}

@@ -403,19 +403,94 @@ $("se-ok").onclick = async () => {
 $("se-moi").onclick = async () => { if (await post("/api/deconnexion", null, "Ce téléphone est déconnecté")) { SOCLE.connecte = false; if (SOCLE._d) SOCLE._d.cx = false; chargerModule(); } };
 $("se-tous").onclick = async () => { if (confirm("Déconnecter tous les appareils, celui-ci compris ? Chacun devra retaper le mot de passe.") && await post("/api/deconnexion/tous", null, "Tous les appareils sont déconnectés")) { SOCLE.connecte = false; if (SOCLE._d) SOCLE._d.cx = false; chargerModule(); } };
 
-// ---------- journal
-let JOURNAL = [];
-async function chargerJournal() {
-  try { JOURNAL = await api("/api/journal"); } catch (e) { return; }
-  $("j-lignes").innerHTML = JOURNAL.length ? JOURNAL.slice().reverse().map(l => '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>").join("") : '<p class="small" style="margin:0">Vide.</p>';
+// ---------- lecture incrémentale commune (journal, Espion, futurs modules)
+// Le module garde un petit tampon numéroté (n croissant). La page ne demande que ce qui suit le dernier numéro
+// reçu (`depuis`) et garde tout tant qu'elle reste ouverte : la liste n'a pas de limite, « Effacer » la vide.
+// Signale les lignes que le module a déjà écrasées (téléphone en veille) et une numérotation qui recommence
+// (redémarrage, journal effacé).
+//   url(depuis) -> adresse ; extraire(réponse) -> {lignes, dernier} (dernier : plus grand numéro du module, si connu)
+//   parReponse : nombre maximal de lignes par réponse (relance aussitôt tant qu'elle est pleine)
+//   garder : false si l'appareil range lui-même les lignes ; auAjout(nouvelles, evenements), auTrou(n), auRecommence()
+class FluxModule {
+  constructor(o) { this.o = o; this.lignes = []; this.dernier = 0; this.enCours = false; this.minuterie = null; }
+  async lire() {
+    if (this.enCours) return;
+    this.enCours = true;
+    try {
+      for (let k = 0; k < 10; k++) {
+        const r = this.o.extraire(await api(this.o.url(this.dernier)));
+        let L = r.lignes || [];
+        const recommence = (r.dernier != null && r.dernier < this.dernier) || (L.length && L[0].n <= this.dernier && L[L.length - 1].n < this.dernier);
+        if (recommence) {
+          this.dernier = 0;
+          if (this.o.garder !== false) this.lignes.push({recommence: true, t: Date.now()});
+          if (this.o.auRecommence) this.o.auRecommence();
+          if (r.dernier != null) continue;  // relire depuis le début
+        }
+        L = L.filter(l => l.n > this.dernier);
+        if (!L.length) break;
+        const ev = [];
+        if (this.dernier && L[0].n > this.dernier + 1) {
+          const perdues = L[0].n - this.dernier - 1;
+          ev.push({trou: perdues, avant: L[0].n});
+          if (this.o.garder !== false) this.lignes.push({trou: perdues, t: Date.now()});
+          if (this.o.auTrou) this.o.auTrou(perdues);
+        }
+        this.dernier = L[L.length - 1].n;
+        if (this.o.garder !== false) for (const l of L) this.lignes.push(l);
+        if (this.o.auAjout) this.o.auAjout(L, ev);
+        if (!this.o.parReponse || L.length < this.o.parReponse) break;
+      }
+    } catch (e) {} finally { this.enCours = false; }
+  }
+  demarrer(periodeMs) {
+    if (this.minuterie) return;
+    this.lire();
+    this.minuterie = setInterval(() => { if (!document.hidden) this.lire(); }, periodeMs || 3000);
+  }
+  arreter() { clearInterval(this.minuterie); this.minuterie = null; }
+  effacer() { this.lignes = []; }
 }
-// Les 5 dernières lignes, pour la page État du module (le module n'en envoie pas plus).
+SOCLE.FluxModule = FluxModule;
+
+// ---------- journal : 10 lignes dans État du module, visionneuse complète dans Plus › Journal
+function ligneJournal(l) { return '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>"; }
 async function chargerJournalMini() {
-  let L; try { L = await api("/api/journal?n=5"); } catch (e) { return; }
-  $("mo-journal").innerHTML = L.length ? L.slice().reverse().map(l => '<div class="jl ' + l.t + '"><b>' + l.t + "</b> " + (l.e ? heureTxt(l.e) : "n°" + l.d + " +" + dureeTxt(l.ms / 1000)) + " · " + esc(l.x) + "</div>").join("") : '<p class="small" style="margin:0">Aucune ligne.</p>';
+  let L; try { L = await api("/api/journal?n=10"); } catch (e) { return; }
+  $("mo-journal").innerHTML = L.length ? L.slice().reverse().map(ligneJournal).join("") : '<p class="small" style="margin:0">Aucune ligne.</p>';
 }
-function journalTexte() { return JOURNAL.map(l => (l.e ? new Date(l.e * 1000).toLocaleString("fr-FR") : "démarrage " + l.d + " +" + Math.round(l.ms / 1000) + " s") + " [" + l.t + "] " + l.x).join("\n") + "\n"; }
-$("j-ok").onclick = async () => { const x = $("j-note").value.trim(); if (!x) return; if (await post("/api/journal/note", {x}, "Noté")) { $("j-note").value = ""; chargerJournal(); } };
+const JV = {filtre: "tout", pause: false, depuis: Date.now()};
+const JOURNAL = new FluxModule({url: d => "/api/journal?depuis=" + d, extraire: r => ({lignes: r}), auAjout: () => afficherJournal(false)});
+function journalVisible(l) { return l.trou || l.recommence || JV.filtre === "tout" || (JV.filtre === "E" ? l.t === "E" : l.t === "E" || l.t === "W"); }
+// Plus récentes en haut ; séparateur à chaque nouveau démarrage du module.
+function htmlJournal(L) {
+  let h = "";
+  for (let i = L.length - 1; i >= 0; i--) {
+    const l = L[i];
+    if (!journalVisible(l)) continue;
+    if (l.trou) { h += '<div class="jsep">… ' + l.trou + " ligne" + (l.trou > 1 ? "s" : "") + " perdue" + (l.trou > 1 ? "s" : "") + " (déjà écrasées par le module)</div>"; continue; }
+    if (l.recommence) { h += '<div class="jsep">Numérotation du journal recommencée</div>'; continue; }
+    h += ligneJournal(l);
+    const p = L[i - 1];
+    if (p && p.d != null && l.d != null && p.d !== l.d && !p.trou && !p.recommence) h += '<div class="jsep">Démarrage n°' + l.d + "</div>";
+  }
+  return h;
+}
+function afficherJournal(tout) {
+  const n = JOURNAL.lignes.filter(l => l.n).length;
+  $("j-compte").textContent = n + " ligne" + (n > 1 ? "s" : "") + (JV.pause ? " · en pause" : "");
+  if (JV.pause && !tout) return;
+  const h = htmlJournal(JOURNAL.lignes);
+  $("j-lignes").innerHTML = h || '<p class="small" style="margin:0">' + (n ? "Aucune ligne pour ce filtre." : "Vide.") + "</p>";
+}
+$("j-filtre").onclick = e => { const b = e.target.closest("button"); if (!b) return; JV.filtre = b.dataset.f; document.querySelectorAll("#j-filtre button").forEach(x => x.classList.toggle("sel", x === b)); afficherJournal(true); };
+$("j-pause").onclick = () => { JV.pause = !JV.pause; $("j-pause").textContent = JV.pause ? "Reprendre" : "Pause"; afficherJournal(true); };
+$("j-effacer").onclick = () => { if (confirm("Effacer les lignes affichées ? Le module garde les siennes ; pensez à exporter avant.")) { JOURNAL.effacer(); afficherJournal(true); } };
+function journalTexte() {
+  return JOURNAL.lignes.filter(journalVisible).map(l => l.trou ? "… " + l.trou + " ligne(s) perdue(s)" : l.recommence ? "--- numérotation recommencée ---" : (l.e ? new Date(l.e * 1000).toLocaleString("fr-FR") : "démarrage " + l.d + " +" + Math.round(l.ms / 1000) + " s") + " [" + l.t + "] " + l.x).join("\n") + "\n";
+}
+async function chargerJournal() { afficherJournal(true); JOURNAL.demarrer(3000); }
+$("j-ok").onclick = async () => { const x = $("j-note").value.trim(); if (!x) return; if (await post("/api/journal/note", {x}, "Noté")) { $("j-note").value = ""; JOURNAL.lire(); } };
 // Copie : l'API du presse-papiers n'existe qu'en HTTPS ; le module est en HTTP, d'où la copie par sélection.
 function copierTexte(t) {
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
@@ -425,6 +500,7 @@ function copierTexte(t) {
   const ok = document.execCommand("copy"); a.remove();
   return ok ? Promise.resolve() : Promise.reject(new Error("copie"));
 }
+SOCLE.copierTexte = copierTexte;
 $("j-copier").onclick = async () => { try { await copierTexte(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible : utilisez Exporter"); } };
 $("j-export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([journalTexte()], {type: "text/plain"})); a.download = "journal-" + (SOCLE.module ? SOCLE.module.nom : "module") + ".txt"; a.click(); };
 
@@ -454,4 +530,4 @@ function demoApi(chemin, opt) {
 // ---------- démarrage
 appliquerTheme();
 chargerModule();
-setInterval(() => { chargerModule(); if (SOCLE.vue === "journal") chargerJournal(); if (SOCLE.vue === "module") chargerJournalMini(); }, 10000);
+setInterval(() => { chargerModule(); if (SOCLE.vue === "module") chargerJournalMini(); }, 10000);

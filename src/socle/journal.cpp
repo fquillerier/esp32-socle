@@ -62,6 +62,9 @@ void Journal::ecrireJson(uint32_t depuis, size_t max, const std::function<void(c
     if (verrou) verrou(true);
     uint32_t dernierSeq = m_ ? m_->seq : 0;
     if (verrou) verrou(false);
+    // Numéro inconnu du module (journal effacé, autre module) : tout ce qu'il garde, la page voit que la
+    // numérotation a recommencé.
+    if (depuis > dernierSeq) depuis = 0;
     if (m_ && dernierSeq > depuis) {
         uint32_t premier = dernierSeq - depuis > max ? dernierSeq - (uint32_t)max + 1 : depuis + 1;
         bool sep = false;
