@@ -42,6 +42,8 @@ class Noyau {
     // Journal (voir journal.h pour les types de ligne). printf : journal('S', "Wi-Fi : %s", ssid).
     void journal(char type, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
     Journal& journalBrut() { return journal_; }
+    // Verrou du journal (pour le lire depuis une autre tâche que celle qui écrit) : voir Journal::ecrireJson.
+    void verrouJournal(bool prendre);
 
     // Heure Unix (0 tant qu'elle n'est pas connue : elle vient d'Internet) et heure locale.
     uint32_t epoch() const;
@@ -103,6 +105,7 @@ class Noyau {
     uint32_t redemarrageA_ = 0;
     uint32_t journalSauve_ = 0, journalSauveMs_ = 0;
     bool erreurRecente_ = false;
+    bool surveille_ = false;  // boucle inscrite au chien de garde (au premier tour)
 };
 
 Noyau& noyau();

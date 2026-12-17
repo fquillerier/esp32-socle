@@ -109,6 +109,25 @@ int main() {
                   j2.ligne(252 - JOURNAL_LIGNES + 1) != nullptr,
               "circulaire");
         CHECK(j2.json(0, 5).find("\"n\":248") != std::string::npos, "les 5 plus récentes");
+        // Lecture sous verrou : chaque prise est rendue, et le résultat ne change pas.
+        {
+            int pris = 0, prises = 0;
+            bool equilibre = true;
+            std::string avec;
+            j2.ecrireJson(
+                0, 5, [&avec](const std::string& m) { avec += m; },
+                [&](bool v) {
+                    if (v) {
+                        prises++;
+                        equilibre &= pris == 0;
+                    } else {
+                        equilibre &= pris == 1;
+                    }
+                    pris += v ? 1 : -1;
+                });
+            CHECK(equilibre && pris == 0 && prises == 6 && avec == j2.json(0, 5), "verrou du journal : %d prises",
+                  prises);
+        }
         // Copie flash et restauration après coupure
         static LigneJournal copie[30];
         size_t k = j2.copier(copie, 30);

@@ -20,6 +20,7 @@
 #endif
 
 #include "https.h"
+#include "journal.h"
 #include "noyau.h"
 
 namespace socle {
@@ -128,6 +129,23 @@ static String duree(uint32_t s) {
     return b;
 }
 
+// Marge restante de la pile de chaque tâche connue (plus petite marge depuis sa création). Une pile qui
+// déborde fait planter le module sans rapport avec la mémoire libre : jamais mesuré avant 0.20.
+static void journalPiles(bool seulementSiBasse) {
+    static const char* const TACHES[] = {"loopTask", "fond", "mqtt", "radio", "majverif", "maj"};
+    char ligne[JOURNAL_LONGUEUR];
+    size_t n = snprintf(ligne, sizeof(ligne), "Piles, marge :");
+    bool basse = false;
+    for (const char* nom : TACHES) {
+        TaskHandle_t h = xTaskGetHandle(nom);
+        if (!h) continue;
+        unsigned marge = (unsigned)uxTaskGetStackHighWaterMark(h);  // en octets sur l'ESP32
+        if (marge < 768) basse = true;
+        if (n < sizeof(ligne)) n += snprintf(ligne + n, sizeof(ligne) - n, " %s %u", nom, marge);
+    }
+    if (!seulementSiBasse || basse) noyau().journal(basse ? 'E' : 'S', "%s octets", ligne);
+}
+
 static void rapportDemarrage() {
     Vie v;
     if (noyau().reglagesSocle().getBytes("vie", &v, sizeof(v)) != sizeof(v)) return;
@@ -204,8 +222,14 @@ void Surveillance::boucle() {
         vieMs = maintenant;
         ecrireVie();
     }
+    static bool pilesVues = false;
+    if (!pilesVues && maintenant >= 600000UL) {  // 10 min après le démarrage : tout a tourné au moins une fois
+        pilesVues = true;
+        journalPiles(false);
+    }
     if (maintenant - bilanMs >= 6 * 3600000UL) {
         bilanMs = maintenant;
+        journalPiles(false);
         noyau().journal(
             'S', "Bilan : %s de fonctionnement, mémoire %u Ko (minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
             duree(maintenant / 1000).c_str(), ESP.getFreeHeap() / 1024, esp_get_minimum_free_heap_size() / 1024,
@@ -214,6 +238,11 @@ void Surveillance::boucle() {
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
         if (!g_trace.activite[0] || !strcmp(g_trace.activite, "démarrage")) activite("");
+        static uint8_t pilesMin = 0;
+        if (++pilesMin >= 15) {  // toutes les 15 min : seulement si une marge passe sous 768 octets
+            pilesMin = 0;
+            journalPiles(true);
+        }
         if (g_refusNombre) {
             noyau().journal('E', "Mémoire : %u réservation(s) refusée(s), la première de %u octets (%s)",
                             (unsigned)g_refusNombre, (unsigned)g_refusTaille,

@@ -5,7 +5,9 @@
 #include <WiFiClientSecure.h>
 
 #include <deque>
+#include <memory>
 #include <mutex>
+#include <new>
 #include <vector>
 
 #include "https.h"
@@ -34,6 +36,7 @@ struct Abonnement {
 static std::mutex g_verrou;
 static std::deque<Message> g_sortie, g_entree;
 static std::vector<Abonnement> g_abonnements;
+static uint32_t g_perdus = 0;  // messages refusés, file pleine (sous g_verrou)
 
 std::string Mqtt::sujet(const char* suite) const { return std::string(noyau().identite().nom) + "/" + suite; }
 
@@ -52,7 +55,10 @@ void Mqtt::decouverte(const char* composant, const std::string& objet, const std
 bool Mqtt::publier(const std::string& s, const std::string& m, bool retenu) {
     if (!actif_) return false;
     std::lock_guard<std::mutex> l(g_verrou);
-    if (g_sortie.size() >= FILE_MAX) return false;
+    if (g_sortie.size() >= FILE_MAX) {
+        g_perdus++;  // signalé au journal par boucle() (jamais en silence)
+        return false;
+    }
     g_sortie.push_back({s, m, retenu});
     return true;
 }
@@ -105,21 +111,37 @@ void Mqtt::tache(void*) {
     client.setBufferSize(2048);  // les configurations de découverte dépassent les 256 octets par défaut
     client.setCallback(recu);
     uint32_t essaiMs = 0;
+    // Connexion chiffrée : le jeton des connexions chiffrées est gardé pendant TOUTE la session (elle occupe ~40 Ko
+    // tant qu'elle est ouverte), pas seulement pendant la poignée de main. Avant 0.20, une vérification de mise à
+    // jour pouvait ouvrir une 2e connexion chiffrée à côté de la session MQTT : mémoire épuisée.
+    std::unique_ptr<JetonTls> session;
+    auto fermer = [&]() {
+        if (client.connected()) client.disconnect();
+        chiffre.stop();
+        m.connecte_ = false;
+        session.reset();  // rend le jeton
+    };
     for (;;) {
         if (m.relire_) {
             m.relire_ = false;
-            client.disconnect();
-            m.connecte_ = false;
+            fermer();
             essaiMs = 0;
         }
         if (!m.actif_ || !reseau().connecte()) {
-            if (client.connected()) client.disconnect();
-            m.connecte_ = false;
+            fermer();
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
+        // Une autre connexion chiffrée attend (mise à jour, manifeste) : la session se ferme et rend le jeton ; elle
+        // se rouvrira après REESSAI_MS, en attendant son tour.
+        if (session && JetonTls::demande()) {
+            fermer();
+            essaiMs = millis();
+            noyau().journal('S', "MQTT : connexion fermée le temps d'une autre connexion chiffrée");
+            continue;
+        }
         if (!client.connected()) {
-            m.connecte_ = false;
+            if (m.connecte_ || session) fermer();
             if (essaiMs && millis() - essaiMs < REESSAI_MS) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
@@ -143,16 +165,25 @@ void Mqtt::tache(void*) {
                 client.setClient(simple);
             client.setServer(hote.c_str(), port);
             std::string dispo = m.sujetDisponibilite();
-            bool ok;
-            {
-                // Chiffré : une seule poignée de main à la fois dans le module.
-                JetonTls jeton(tls ? 30000 : 0, false);
-                ok = (!tls || jeton.ok()) &&
-                     client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
-                                    mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
+            if (tls) {
+                session.reset(new (std::nothrow) JetonTls(30000));
+                if (!session || !session->ok()) {
+                    session.reset();
+                    m.erreur_ = "connexion chiffrée occupée (mise à jour en cours ?), nouvel essai plus tard";
+                    continue;
+                }
+                if (ESP.getMaxAllocHeap() < BLOC_TLS) {
+                    session.reset();
+                    m.erreur_ = "mémoire trop morcelée pour la connexion chiffrée";
+                    continue;
+                }
             }
+            bool ok = client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
+                                     mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
             if (!ok) {
-                m.erreur_ = "connexion refusée ou serveur injoignable (code " + String(client.state()) + ")";
+                int etat = client.state();
+                fermer();
+                m.erreur_ = "connexion refusée ou serveur injoignable (code " + String(etat) + ")";
                 continue;
             }
             m.erreur_ = "";
@@ -187,6 +218,17 @@ void Mqtt::tache(void*) {
 }
 
 void Mqtt::boucle() {
+    static uint32_t perdusMs = 0;
+    if (millis() - perdusMs >= 60000UL) {
+        perdusMs = millis();
+        uint32_t n;
+        {
+            std::lock_guard<std::mutex> l(g_verrou);
+            n = g_perdus;
+            g_perdus = 0;
+        }
+        if (n) noyau().journal('E', "MQTT : %lu message(s) perdu(s), file d'envoi pleine", (unsigned long)n);
+    }
     if (reconnecte_ && connecte_) {
         reconnecte_ = false;
         for (auto& f : quandConnecte_) f();

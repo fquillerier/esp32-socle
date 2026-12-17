@@ -40,7 +40,8 @@ void Web::demarrer(uint16_t port) {
         size_t n = a("n") ? (size_t)atoi(arg("n").c_str()) : JOURNAL_LIGNES;  // ?n=5 : les 5 dernières lignes
         if (n < 1 || n > JOURNAL_LIGNES) n = JOURNAL_LIGNES;
         fluxJson([depuis, n](Flux& j) {
-            noyau().journalBrut().ecrireJson(depuis, n, [&j](const std::string& m) { j += m; });
+            noyau().journalBrut().ecrireJson(
+                depuis, n, [&j](const std::string& m) { j += m; }, [](bool v) { noyau().verrouJournal(v); });
         });
     });
     route("/api/journal/note", HTTP_POST, [this] {
@@ -125,7 +126,21 @@ void Web::demarrer(uint16_t port) {
 }
 
 void Web::boucle() {
-    if (serveur_) serveur_->handleClient();
+    if (serveur_ && !arrete_) serveur_->handleClient();
+}
+
+void Web::arreter() {
+    if (!serveur_ || arrete_) return;
+    serveur_->stop();
+    arrete_ = true;
+    noyau().journal('S', "Serveur web arrêté le temps du point d'accès de réglage");
+}
+
+void Web::reprendre() {
+    if (!serveur_ || !arrete_) return;
+    serveur_->begin();
+    arrete_ = false;
+    noyau().journal('S', "Serveur web repris");
 }
 
 void Web::route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool protegee) {

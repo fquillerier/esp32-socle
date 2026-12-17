@@ -60,6 +60,7 @@ void Reseau::demarrer() {
 void Reseau::portail(bool ouvrir) {
     const Identite& id = noyau().identite();
     if (ouvrir && !portailOuvert_) {
+        web().arreter();  // le portail a son propre serveur sur le port 80
         g_wm.startConfigPortal(id.pointAcces);
         portailOuvert_ = true;
         portailMs_ = millis();
@@ -67,6 +68,7 @@ void Reseau::portail(bool ouvrir) {
     } else if (!ouvrir && portailOuvert_) {
         g_wm.stopConfigPortal();
         portailOuvert_ = false;
+        web().reprendre();
     }
 }
 
@@ -77,6 +79,7 @@ void Reseau::boucle() {
         // Le portail s'est refermé seul (délai) : on réessaie le réseau enregistré.
         if (!g_wm.getConfigPortalActive() && !g_wm.getWebPortalActive()) {
             portailOuvert_ = false;
+            web().reprendre();
             essaiMs_ = maintenant;
             WiFi.mode(WIFI_STA);
             WiFi.begin();
@@ -90,7 +93,10 @@ void Reseau::boucle() {
         if (MDNS.begin(id.nom)) MDNS.addService("http", "tcp", 80);
         noyau().journal('S', "Wi-Fi connecté à « %s », %d dBm (%s), IP %s, http://%s.local", WiFi.SSID().c_str(),
                         WiFi.RSSI(), qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom);
-        if (!web().demarre()) web().demarrer();
+        if (!web().demarre())
+            web().demarrer();
+        else
+            web().reprendre();
         if (quandConnecte_) quandConnecte_();
     } else if (!c && etaitConnecte_) {
         essaiMs_ = maintenant;

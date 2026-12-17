@@ -29,6 +29,10 @@ class Web {
     // Démarré par le réseau une fois connecté (le portail de configuration occupe le port 80 avant).
     void demarrer(uint16_t port = 80);
     bool demarre() const { return serveur_ != nullptr; }
+    // Libère le port 80 (portail Wi-Fi de réglage, qui a son propre serveur) puis le reprend. Avant 0.20, le portail
+    // rouvert après une perte du Wi-Fi démarrait son serveur sur le port 80 déjà pris par celui-ci.
+    void arreter();
+    void reprendre();
     void boucle();
 
     // Ajoute une route ; `protegee` : demande une session si le mot de passe est défini (sinon publique). Les routes
@@ -115,6 +119,7 @@ class Web {
     void installer(const Route& r);
 
     WebServer* serveur_ = nullptr;
+    bool arrete_ = false;
     Route routes_[48];
     size_t nroutes_ = 0;
     const uint8_t* app_ = nullptr;
