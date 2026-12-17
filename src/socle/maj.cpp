@@ -19,10 +19,10 @@ namespace socle {
 static Maj g_maj;
 Maj& maj() { return g_maj; }
 
-// Une vérification au démarrage (mémoire d'un seul tenant), puis une par jour, plus à l'ouverture de la page
-// Mise à jour : une connexion chiffrée (~45 Ko) aussi rare que possible, comme sur le spa.
-static const uint32_t VERIF_MS = 24UL * 3600UL * 1000UL;
-static const uint32_t VERIF_ATTENTE_MS = 180000UL;  // pas avant 3 min après le démarrage
+// Après un redémarrage demandé pour installer : 20 s pour que le Wi-Fi et l'heure soient là.
+static const uint32_t APRES_DEMARRAGE_MS = 20000UL;
+// Version spéciale mémorisée avant le redémarrage : « la dernière publiée » (Home Assistant).
+static const char* const DERNIERE = "derniere";
 
 // Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
 static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
@@ -58,10 +58,9 @@ void Maj::demarrer(const char* versionMin) {
     apresDemarrage_ = noyau().reglagesSocle().getString("maj_apres", "");
     if (apresDemarrage_.length()) {
         noyau().reglagesSocle().remove("maj_apres");
-        aVerifier_ = true;
         redemarre_ = true;
     }
-    auto_ = noyau().reglagesSocle().getBool("maj_auto", true);
+    noyau().reglagesSocle().remove("maj_auto");  // réglage d'avant 0.20 : plus d'installation automatique
     routes();
 }
 
@@ -266,6 +265,22 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     return "";
 }
 
+void Maj::installerDerniere(const char* qui) {
+    if (tache_ || verifEnCours_) return;
+    // Juste après un démarrage, la mémoire est neuve : lecture du manifeste 20 s après le démarrage, puis
+    // installation. Sinon : redémarrage d'abord, comme pour une version choisie dans l'application.
+    if (millis() < 5UL * 60 * 1000) {
+        apresDemarrage_ = DERNIERE;
+        redemarre_ = true;
+        noyau().journal('W', "%s : installation de la dernière version", qui);
+        return;
+    }
+    noyau().reglagesSocle().putString("maj_apres", DERNIERE);
+    noyau().journal('W', "%s : redémarrage, puis installation de la dernière version", qui);
+    strlcpy(etat_, "redemarrage", sizeof(etat_));
+    noyau().redemarrer("mise à jour demandée par Home Assistant", 1500);
+}
+
 void Maj::lireManifeste() {
     verifieA_ = noyau().epoch();
     std::string doc;
@@ -296,36 +311,41 @@ void Maj::boucle() {
         verifFaite_ = false;
         decider();
     }
-    // Installation demandée avant un redémarrage : vérification 20 s après le démarrage (au lieu de 3 min).
-    if (tache_ || verifEnCours_ || !reseau().connecte() ||
-        maintenant < (apresDemarrage_.length() ? 20000UL : VERIF_ATTENTE_MS))
+    if (tache_ || verifEnCours_ || !reseau().connecte()) return;
+    // Installation demandée avant un redémarrage : 20 s après le démarrage, sur une mémoire neuve.
+    if (apresDemarrage_.length() && maintenant >= APRES_DEMARRAGE_MS && apresDemarrage_ != DERNIERE) {
+        String v = apresDemarrage_;
+        apresDemarrage_ = "";
+        // Sans adresse : la tâche lit le manifeste de cette version (adresse, empreinte, signature).
+        std::string r = installer("", "", v, true, "Mise à jour demandée");
+        if (!r.empty()) noyau().journal('E', "Mise à jour demandée (%s) impossible : %s", v.c_str(), r.c_str());
+        redemarre_ = false;  // une seule installation « après redémarrage » ; les suivantes redémarreront de nouveau
         return;
-    if (!aVerifier_ && maintenant - verifierMs_ < VERIF_MS) return;
+    }
+    // Lecture du manifeste de la dernière version : seulement à la demande (bouton, Home Assistant).
+    bool derniere = apresDemarrage_ == DERNIERE && maintenant >= APRES_DEMARRAGE_MS;
+    if (!aVerifier_ && !derniere) return;
     aVerifier_ = false;
-    verifierMs_ = maintenant;
     verifEnCours_ = true;
     if (xTaskCreatePinnedToCore(tacheVerif, "majverif", 12288, nullptr, 1, nullptr, 0) != pdPASS) verifEnCours_ = false;
 }
 
 void Maj::decider() {
     const char* actuelle = noyau().identite().version;
-    if (apresDemarrage_.length()) {
-        String v = apresDemarrage_;
+    // Home Assistant a demandé « la dernière » avant le redémarrage : installée si elle est plus récente.
+    if (apresDemarrage_ == DERNIERE) {
         apresDemarrage_ = "";
-        if (derniere_.length() && derniere_ == v) {
-            std::string r = installer(derniereUrl_, derniereSha_, derniere_, true, "Mise à jour demandée");
+        if (!derniere_.length()) {
+            noyau().journal('E', "Mise à jour demandée : %s", erreurVerif_.c_str());
+        } else if (compareVersions(derniere_.c_str(), actuelle) > 0) {
+            std::string r = installer(derniereUrl_, derniereSha_, derniere_, false, "Home Assistant");
             if (!r.empty()) noyau().journal('E', "Mise à jour demandée impossible : %s", r.c_str());
         } else {
-            noyau().journal('E', "Mise à jour demandée (%s) : %s", v.c_str(),
-                            derniere_.length() ? "ce n'est plus la dernière version publiée" : erreurVerif_.c_str());
+            noyau().journal('S', "Mise à jour demandée : %s est déjà la dernière version", actuelle);
         }
-        redemarre_ = false;  // une seule installation « après redémarrage » ; les suivantes redémarreront de nouveau
-        return;
+        redemarre_ = false;
     }
-    if (auto_ && derniere_.length() && derniereUrl_.length() && compareVersions(derniere_.c_str(), actuelle) > 0) {
-        std::string r = installer(derniereUrl_, derniereSha_, derniere_, false, "Mise à jour automatique");
-        if (!r.empty()) noyau().journal('E', "Mise à jour automatique impossible : %s", r.c_str());
-    }
+    // Vérification à la demande : on note seulement la dernière version (rien n'est installé tout seul).
 }
 
 std::string Maj::jsonEtat() const {
@@ -333,7 +353,7 @@ std::string Maj::jsonEtat() const {
     return "{\"version\":" + jsonTexte(id.version) + ",\"variante\":" + jsonTexte(variante()) +
            ",\"depot\":" + jsonTexte(id.depot) + ",\"min\":" + jsonTexte(versionMin_) +
            ",\"etat\":" + jsonTexte(etat_) + ",\"progression\":" + std::to_string(pct_) +
-           ",\"auto\":" + jsonBool(auto_) + ",\"derniere\":" + jsonTexte(derniere_.c_str()) +
+           ",\"auto\":false,\"derniere\":" + jsonTexte(derniere_.c_str()) +
            ",\"verifieA\":" + std::to_string(verifieA_) + ",\"erreur\":" + jsonTexte(erreurVerif_.c_str()) + "}";
 }
 
@@ -344,11 +364,8 @@ void Maj::routes() {
         verifier();
         w.ok();
     });
-    w.route("/api/maj/auto", HTTP_POST, [this, &w] {
-        auto_ = w.arg("on") == "1";
-        noyau().reglagesSocle().putBool("maj_auto", auto_);
-        w.ok();
-    });
+    // Gardée pour les pages d'avant 0.20 : l'installation automatique n'existe plus.
+    w.route("/api/maj/auto", HTTP_POST, [&w] { w.ok(); });
     w.route("/api/maj/installer", HTTP_POST, [this, &w] {
         std::string r = installer(w.arg("url"), w.arg("sha"), w.arg("ver"), w.arg("force") == "1", "Application");
         if (!r.empty()) return w.erreur(r.c_str());

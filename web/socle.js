@@ -210,7 +210,6 @@ function afficherMaj() {
   $("u-notes").innerHTML = String(u.etat).startsWith("erreur") ? '<span style="color:var(--hi)">' + esc(u.etat.slice(7)) + "</span>" : enCours ? "Ne coupez pas le courant : le module redémarre tout seul." : rel ? notesMd(rel.body) : "";
   $("u-bar").classList.toggle("hide", !enCours); $("u-bari").style.width = Math.max(0, u.progression) + "%";
   $("u-inst").classList.toggle("hide", !nouv || enCours); $("u-inst").textContent = nouv ? "Installer la version " + der.tag_name.slice(1) : "";
-  $("u-auto").checked = !!u.auto;
   $("u-fichier").textContent = "…-" + u.variante + ".bin";
   const sel = $("u-sel"), anciennes = rels.filter(x => x.tag_name !== "v" + cur && cmpVersions(x.tag_name, u.min) >= 0);
   const cle = anciennes.map(x => x.tag_name).join();
@@ -222,12 +221,12 @@ async function installerRel(rel, force) {
   if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Le module redémarre, puis installe la version (1 à 2 min)")) chargerMaj(false);
 }
 $("u-inst").onclick = () => { const v = $("u-ver").textContent, r = {tag_name: "v" + v}; if (v && confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) installerRel(r, false); };
-$("u-verif").onclick = () => { post("/api/maj/verifier", null, "Recherche sur GitHub…"); chargerMaj(true); };
-$("u-auto").onchange = e => post("/api/maj/auto", {on: e.target.checked ? 1 : 0}, e.target.checked ? "Mises à jour automatiques" : "Mises à jour à la demande");
+// La liste est lue par le téléphone : le module n'ouvre pas de connexion chiffrée pour une simple recherche.
+$("u-verif").onclick = () => { toast("Recherche sur GitHub…"); chargerMaj(true); };
 $("u-anc-go").onclick = async () => {
   const r = (REL || []).find(x => x.tag_name === $("u-sel").value); if (!r) return;
-  if (!confirm("Installer la version " + r.tag_name.slice(1) + " ? L'installation automatique sera désactivée.")) return;
-  await post("/api/maj/auto", {on: 0}); installerRel(r, true);
+  if (!confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) return;
+  installerRel(r, true);
 };
 $("u-file").onchange = () => { $("u-send").disabled = !$("u-file").files.length; };
 $("u-send").onclick = () => {

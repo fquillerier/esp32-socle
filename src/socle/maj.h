@@ -1,11 +1,14 @@
 #pragma once
 // Mise à jour du firmware (reprise du spa, étendue).
 //
-// En ligne, depuis les versions publiées sur GitHub (Identite::depot) :
-//  - automatique (réglable) : le module lit toutes les 6 h le manifeste de la dernière version
-//    (releases/latest/download/manifest.json) et installe une version plus récente de sa variante ;
-//  - à la demande depuis l'application, y compris une version antérieure (liste lue par le téléphone sur l'API
-//    GitHub) : POST /api/maj/installer?ver=[&force=1] ; le module lit alors le manifeste de cette version.
+// En ligne, depuis les versions publiées sur GitHub (Identite::depot), SEULEMENT À LA DEMANDE (0.20, comme le spa) :
+// le module n'ouvre jamais seul de connexion chiffrée (~45 Ko). La liste des versions est lue par le téléphone
+// (API GitHub). Avant 0.20, la vérification au démarrage puis chaque jour et l'installation automatique
+// coïncidaient avec tous les plantages du 17/12.
+//  - depuis l'application, y compris une version antérieure : POST /api/maj/installer?ver=[&force=1] ;
+//  - depuis Home Assistant : installerDerniere() (la dernière version publiée) ;
+//  - toujours sur une mémoire neuve : le module redémarre, puis, 20 s après, lit le manifeste de la version et
+//    l'installe.
 //  Le module télécharge lui-même le fichier, vérifie son empreinte SHA-256, l'écrit dans l'autre moitié de la
 //  flash et ne bascule qu'ensuite : en cas d'échec il garde la version en cours. L'adresse doit être celle d'une
 //  version publiée du dépôt de l'appareil.
@@ -14,8 +17,9 @@
 // Variantes : "complet" ou "leger" (Identite::legere). Le manifeste publié par la CI :
 //   {"version":"1.2.0","complet":{"url":"...","sha256":"..."},"leger":{"url":"...","sha256":"..."}}
 //
-// API : GET /api/maj (état, progression, auto, dernière version vue), POST /api/maj/verifier,
-//       POST /api/maj/auto?on=0|1, POST /api/maj/installer, POST /update.
+// API : GET /api/maj (état, progression, dernière version vue), POST /api/maj/verifier (lecture du manifeste par le
+//       module, à la demande seulement), POST /api/maj/installer, POST /update. POST /api/maj/auto est gardé pour
+//       les anciennes pages et ne fait plus rien.
 
 #include <Arduino.h>
 
@@ -31,10 +35,9 @@ class Maj {
     std::string jsonEtat() const;
     // "" si le téléchargement démarre, sinon la raison.
     std::string installer(const String& url, const String& sha, const String& ver, bool force, const char* qui);
-    void verifier() {
-        verifierMs_ = 0;
-        aVerifier_ = true;
-    }
+    void verifier() { aVerifier_ = true; }
+    // Home Assistant : redémarre, puis installe la dernière version publiée si elle est plus récente.
+    void installerDerniere(const char* qui);
     bool enCours() const { return tache_ != nullptr; }
 
   private:
@@ -51,9 +54,7 @@ class Maj {
     volatile int pct_ = -1;
     char etat_[240] = "";  // "", "telechargement", "erreur: ...", "fait"
     String url_, sha_, ver_, sig_;
-    bool auto_ = true;
-    bool aVerifier_ = true;
-    uint32_t verifierMs_ = 0;
+    bool aVerifier_ = false;  // vérification demandée (jamais automatique)
     String derniere_, derniereUrl_, derniereSha_, erreurVerif_;
     // Version demandée juste avant un redémarrage (mémoire trop morcelée) : installée dès la vérification qui suit.
     String apresDemarrage_;
