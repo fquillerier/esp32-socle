@@ -10,7 +10,7 @@ jobs:
       - name: Tests sur PC
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Isrc test/host/test_socle.cpp \
-            src/socle/version.cpp src/socle/json.cpp src/socle/journal.cpp src/socle/textes.cpp src/socle/historique.cpp src/socle/meteo_lecture.cpp \
+            src/socle/version.cpp src/socle/json.cpp src/socle/journal.cpp src/socle/textes.cpp src/socle/historique.cpp \
             -o test_socle
           ./test_socle
       - name: Mise en forme

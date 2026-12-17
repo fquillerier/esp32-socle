@@ -83,7 +83,7 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         return false;
     }
     bool tls = url.startsWith("https://");
-    // Seules les connexions chiffrées prennent le jeton : la météo en HTTP simple (quelques Ko) ne fait plus
+    // Seules les connexions chiffrées prennent le jeton : une lecture en HTTP simple (quelques Ko) ne fait plus
     // attendre une mise à jour ni couper la connexion MQTT chiffrée.
     JetonTls jeton(60000, tls);
     if (tls && !jeton.ok()) {

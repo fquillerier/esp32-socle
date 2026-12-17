@@ -23,7 +23,7 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
     g_titre = noyau().reglagesSocle().getString("titre", id.titre);
     Web& w = web();
     w.application(appGz, appTaille);
-    // Public : l'accueil en lecture seule en a besoin (titre, mot de passe défini, session, météo).
+    // Public : l'accueil en lecture seule en a besoin (titre, mot de passe défini, session, lieu de la météo).
     w.route(
         "/api/module", HTTP_GET,
         [&w] {
@@ -72,7 +72,6 @@ void boucle() {
     web().boucle();
     maj().boucle();
     mqtt().boucle();
-    meteo().boucle();
     surveillance().boucle();
 }
 
