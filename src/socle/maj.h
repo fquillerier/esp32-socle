@@ -39,6 +39,7 @@ class Maj {
 
   private:
     static void executer(void* arg);
+    static void telecharger(Maj& m);
     static void tacheVerif(void* arg);
     void echec(const String& pourquoi);
     void lireManifeste();

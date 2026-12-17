@@ -54,6 +54,7 @@ class Web {
         void fin();
 
       private:
+        volatile bool occupe_ = false;
         Flux& ajouter(const char* t, size_t n);
         WebServer* s_;
         std::string tampon_;
@@ -69,6 +70,10 @@ class Web {
 
     // Mot de passe
     bool motDePasseDefini() const { return mdp_.length() > 0; }
+    // Téléchargement d'une version en cours : seules les routes légères répondent (mise à jour, module,
+    // connexion, contrôle) ; les autres reçoivent 503. Une requête lourde en même temps que la connexion
+    // chiffrée épuisait la mémoire (plantage du 17/12 à 12:36 pendant un /api/etat).
+    void occuper(bool o) { occupe_ = o; }
     bool definirMotDePasse(const String& mdp);
     // Vrai si la requête en cours a une session valide (ou s'il n'y a pas de mot de passe).
     bool connecte();

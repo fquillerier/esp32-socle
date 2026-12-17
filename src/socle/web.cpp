@@ -166,6 +166,14 @@ void Web::installer(const Route& r) {
     serveur_->on(r.chemin.c_str(), r.methode, [this, g, p, m] {
         if (p && !autorise()) return;
         if (m != HTTP_GET && !depuisApplication()) return;
+        if (occupe_) {
+            const String& u = serveur_->uri();
+            if (!u.startsWith("/api/maj") && u != "/api/module" && u != "/api/vie" && u != "/api/connexion") {
+                serveur_->send(503, "application/json",
+                               "{\"ok\":false,\"occupe\":true,\"error\":\"mise à jour en cours\"}");
+                return;
+            }
+        }
         activite(serveur_->uri().c_str());
         g();
         activite("");

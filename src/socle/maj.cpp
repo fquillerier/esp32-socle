@@ -76,16 +76,24 @@ void Maj::echec(const String& pourquoi) {
     noyau().journal('E', "Mise à jour échouée : %s", pourquoi.c_str());
 }
 
+// Corps du téléchargement : chaque sortie est un simple « return », pour que les objets locaux (dont le jeton des
+// connexions) soient détruits avant la fin de la tâche. Avant 1.9.1, un échec après la prise du jeton supprimait
+// la tâche sans le rendre : plus aucune connexion possible (« une autre connexion chiffrée est en cours ») jusqu'au
+// redémarrage.
 void Maj::executer(void*) {
-    Maj& m = g_maj;
+    telecharger(g_maj);
+    g_maj.tache_ = nullptr;
+    web().occuper(false);
+    vTaskDelete(NULL);
+}
+
+void Maj::telecharger(Maj& m) {
     // Version choisie dans l'application : l'adresse et l'empreinte viennent du manifeste de cette version.
     if (!m.url_.length()) {
         std::string doc;
         String err;
         if (!lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err)) {
             m.echec("manifeste de la version " + m.ver_ + " : " + err);
-            m.tache_ = nullptr;
-            vTaskDelete(NULL);
             return;
         }
         m.url_ = jsonLireTexte(doc, variante(), "url").c_str();
@@ -94,8 +102,6 @@ void Maj::executer(void*) {
         m.sig_ = jsonLireTexte(doc, variante(), "sig").c_str();
         if (!m.url_.startsWith(prefixe() + "v" + m.ver_ + "/") || m.url_.indexOf("..") >= 0 || m.sha_.length() != 64) {
             m.echec("manifeste de la version " + m.ver_ + " invalide");
-            m.tache_ = nullptr;
-            vTaskDelete(NULL);
             return;
         }
     }
@@ -103,8 +109,6 @@ void Maj::executer(void*) {
     JetonTls jeton(90000);
     if (!jeton.ok()) {
         m.echec("une autre connexion chiffrée est en cours, réessayez dans une minute");
-        m.tache_ = nullptr;
-        vTaskDelete(NULL);
         return;
     }
     activite("téléchargement d'une version");
@@ -203,8 +207,6 @@ void Maj::executer(void*) {
         m.pct_ = 100;
         noyau().redemarrer(("mise à jour vers " + m.ver_).c_str(), 1500);  // laisse l'application voir "fait"
     }
-    m.tache_ = nullptr;
-    vTaskDelete(NULL);
 }
 
 std::string Maj::installer(const String& url, const String& shaIn, const String& verIn, bool force, const char* qui) {
@@ -252,7 +254,9 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
                                : "retour à",
                     ver.c_str(), actuelle);
     TaskHandle_t h = nullptr;
+    web().occuper(true);  // pendant le téléchargement, le serveur web refuse les requêtes lourdes
     if (xTaskCreatePinnedToCore(executer, "maj", 16384, nullptr, 1, &h, 0) != pdPASS) {
+        web().occuper(false);
         strlcpy(etat_, "erreur: démarrage impossible", sizeof(etat_));
         pct_ = -1;
         return "démarrage impossible";

@@ -30,6 +30,7 @@ async function api(chemin, opt) {
   // Session absente ou expirée : lecture seule. La connexion ne s'ouvre que pour une action (jamais pour une lecture
   // de fond, qui viderait le champ pendant la saisie), et jamais si elle est déjà ouverte.
   if (r.status === 401) { SOCLE.connecte = false; majVerrou(); if (o.method === "POST" && !$("cx-ov").classList.contains("v")) connexion(); throw new Error(401); }
+  if (r.status === 503) { if (!SOCLE._occupeToast || Date.now() - SOCLE._occupeToast > 30000) { SOCLE._occupeToast = Date.now(); toast("Mise à jour en cours : le module répondra dans une minute"); } throw new Error(503); }
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
