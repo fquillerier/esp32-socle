@@ -66,19 +66,12 @@ class Noyau {
     void redemarrer(const char* raison, uint32_t delaiMs = 800);
     bool redemarrageDemande() const { return redemarrageA_ != 0; }
 
-    // Mode économe (Plus › Module) : pour un module piloté par Home Assistant. L'appareil coupe ce qui ne sert qu'à
-    // l'application (historique, écoute radio…) dans son rappel.
-    bool econome() const { return econome_; }
     // Tâche de fond commune (6 Ko, créée une fois) : petits travaux lents hors de la boucle (contrôle du serveur
     // web, lecture du manifeste), l'un après l'autre. Faux si la file (4 travaux) est pleine ou la tâche impossible à
     // créer.
     bool enFond(void (*travail)());
-    void definirEconome(bool on);
-    void quandEconome(std::function<void(bool)> f) { economeCb_.push_back(f); }
 
   private:
-    bool econome_ = false;
-    std::vector<std::function<void(bool)>> economeCb_;
     struct Planifiee {
         int id;
         uint32_t periode;  // 0 : une seule fois

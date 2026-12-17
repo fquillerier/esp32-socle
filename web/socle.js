@@ -87,13 +87,7 @@ window.addEventListener("click", e => {
   e.preventDefault(); e.stopPropagation(); connexion(t);
 }, true);
 
-// ---------- optimisé pour Home Assistant (« économe » dans le code)
 document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo); });
-$("mo-eco").onchange = async e => {
-  const on = e.target.checked;
-  if (await post("/api/econome", {on: on ? 1 : 0}, on ? "Optimisé pour Home Assistant" : "Mode normal")) chargerModule();
-  else e.target.checked = !on;
-};
 
 // ---------- thème
 function appliquerTheme() {
@@ -139,10 +133,6 @@ function afficherModule() {
   if (!m) return;
   $("title").textContent = m.titre; document.title = m.titre;
   afficherMeteo(m.meteo);
-  if (document.activeElement !== $("mo-eco")) $("mo-eco").checked = !!m.econome;
-  $("mo-eco-carte").hidden = !(m.mqtt && m.mqtt.actif) && !m.econome;
-  $("mo-eco-conseil").hidden = !(m.mqtt && m.mqtt.connecte && !m.econome);
-  document.body.classList.toggle("econome", !!m.econome);
   const u = m.maj || {}, nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
   $("p-maj").innerHTML = nouv ? '<span class="w">' + esc(m.version) + " → " + esc(u.derniere) + "</span>" : esc(m.version);
   $("p-dot").classList.toggle("hide", !nouv);
@@ -445,7 +435,7 @@ function demoApi(chemin, opt) {
   const now = Math.round(Date.now() / 1000);
   if (SOCLE.demoAppareil) { const r = SOCLE.demoAppareil(p, q, opt); if (r) return Promise.resolve(r); }
   const R = {
-    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, econome: !!D.eco, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0"}, meteo: D.me},
+    "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0"}, meteo: D.me},
     "/api/meteo": D.me,
     "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
     "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
@@ -455,7 +445,6 @@ function demoApi(chemin, opt) {
   };
   if (opt && opt.method === "POST") {
     if (p === "/api/securite") { D.auth = true; D.cx = true; }
-    if (p === "/api/econome") D.eco = q.get("on") === "1";
     if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon")});
     return Promise.resolve({ok: true});
   }

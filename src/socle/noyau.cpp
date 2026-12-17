@@ -73,7 +73,7 @@ void Noyau::demarrer(const Identite& id) {
     socle_.begin("socle", false);
     app_.begin("app", false);
     demarrage_ = socle_.getUShort("demarrages", 0) + 1;
-    econome_ = socle_.getBool("econome", false);
+    socle_.remove("econome");  // mode « Optimisé pour Home Assistant », retiré en 0.22
     socle_.putUShort("demarrages", demarrage_);
     esp_reset_reason_t r = esp_reset_reason();
     raison_ = texteRaison(r);
@@ -215,15 +215,6 @@ bool Noyau::enFond(void (*travail)()) {
         }
     }
     return xQueueSend(g_fond, &travail, 0) == pdTRUE;
-}
-
-void Noyau::definirEconome(bool on) {
-    if (on == econome_) return;
-    econome_ = on;
-    socle_.putBool("econome", on);
-    journal('S',
-            on ? "Optimisé pour Home Assistant : ni historique, ni espion" : "Optimisé pour Home Assistant désactivé");
-    for (auto& f : economeCb_) f(on);
 }
 
 void Noyau::sauverJournal() {

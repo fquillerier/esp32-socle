@@ -43,14 +43,10 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
                 ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
                 ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
                 ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
-                ",\"econome\":" + jsonBool(noyau().econome()) + ",\"meteo\":" + meteo().jsonEtat() + "}";
+                ",\"meteo\":" + meteo().jsonEtat() + "}";
             w.json(j);
         },
         false);
-    w.route("/api/econome", HTTP_POST, [&w] {
-        noyau().definirEconome(w.arg("on") == "1");
-        w.ok();
-    });
     w.route("/api/titre", HTTP_POST, [&w] {
         String t = w.arg("t");
         t.trim();
