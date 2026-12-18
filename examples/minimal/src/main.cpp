@@ -16,6 +16,24 @@ void setup() {
     socle::web().route("/api/etat", HTTP_GET, [] {
         socle::web().json("{\"wifi\":{\"rssi\":" + std::to_string(socle::reseau().rssi()) + "}}");
     });
+    // Historique des dernières 24 h pour la courbe commune : {"maintenant":minute,"s":[[minute,rssi],…]}
+    socle::web().route(
+        "/api/historique", HTTP_GET,
+        [] {
+            uint32_t maintenant = socle::noyau().epoch() / 60;
+            socle::web().fluxJson([maintenant](socle::Web::Flux& j) {
+                j.f("{\"maintenant\":%lu,\"s\":[", (unsigned long)maintenant);
+                bool premier = true;
+                g_hist.parcourir(maintenant > 1440 ? (maintenant - 1440) * 60 : 0, [&](const uint8_t* e) {
+                    Releve r;
+                    memcpy(&r, e, sizeof(r));
+                    j.f("%s[%lu,%d]", premier ? "" : ",", (unsigned long)(r.t / 60), r.rssi);
+                    premier = false;
+                });
+                j += "]}";
+            });
+        },
+        false);
     socle::mqtt().quandConnecte([] {
         socle::mqtt().decouverte("sensor", "rssi",
                                  "{\"name\":\"Signal Wi-Fi\",\"uniq_id\":\"exemple_rssi\",\"stat_t\":\"exemple/rssi\","

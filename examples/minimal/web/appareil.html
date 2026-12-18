@@ -7,7 +7,7 @@
     <section class="card"><div class="label">Signal Wi-Fi</div><div class="big" id="ex-rssi">—</div></section>
   </section>
   <section class="view" id="v-hist">
-    <section class="card"><div class="label">Historique</div><p class="small">Relevés toutes les 5 minutes.</p></section>
+    <section class="card"><div class="label">Historique</div><p class="small">Signal Wi-Fi, un relevé toutes les 5 minutes (courbe commune du socle).</p><div id="ex-courbe"></div></section>
   </section>
 <!--/VUES-->
 <!--MENU-->
@@ -19,6 +19,9 @@
 <!--/DEPANNAGE-->
 <!--SCRIPT-->
 async function tickEx(){try{const e=await api("/api/etat");$("ex-rssi").textContent=e.wifi.rssi+" dBm"}catch(x){}}
-SOCLE.demoAppareil=(p)=>p==="/api/etat"?{wifi:{rssi:-63}}:null;
+async function histEx(){try{const h=await api("/api/historique");$("ex-courbe").innerHTML=courbe([{pts:h.s}],{maintenant:h.maintenant,unite:"",vide:"Pas encore de relevé"})}catch(x){}}
+function demoHist(){const n=Math.floor(Date.now()/60000),s=[];for(let m=n-1440;m<=n;m+=5)s.push([m,m>n-500&&m<n-440?null:Math.round(-62+6*Math.sin(m/90))]);return{maintenant:n,s}}
+SOCLE.demoAppareil=(p)=>p==="/api/etat"?{wifi:{rssi:-63}}:p==="/api/historique"?demoHist():null;
+histEx();setInterval(histEx,300000);
 tickEx();setInterval(tickEx,5000);
 <!--/SCRIPT-->

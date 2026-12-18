@@ -8,6 +8,74 @@ const f1 = v => v == null ? "—" : (Math.round(v * 10) / 10).toFixed(1).replace
 const plural = (n, m) => n + " " + m + (n > 1 ? "s" : "");
 function dureeTxt(s) { s = Math.max(0, Math.round(s)); return s < 120 ? s + " s" : s < 7200 ? Math.round(s / 60) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " j"; }
 function heureTxt(e) { if (!e) return "—"; const d = new Date(e * 1000); return d.toLocaleDateString("fr-FR", {day: "numeric", month: "short"}) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+// Courbe commune (SVG), reprise des radiateurs (0.23) pour tous les appareils (spa, radiateurs…). Temps en minutes
+// Unix (heure Unix / 60). courbe(series, o) renvoie le code SVG à placer dans la page.
+//  series : [{pts: [[minute, valeur|null], …], couleur: "var(--accent)",
+//             consigne: [[minute, valeur|null], …] (marches en pointillé, facultatif),
+//             chauffe: [[minute, 0..100], …] (bandeau orange en bas, facultatif)}]
+//  o : {h: 190 (hauteur), heures: 24, maintenant: minute de fin (par défaut l'heure du téléphone), axes: true,
+//       unite: "°", trou: 30 (minutes sans point : la ligne est coupée), min, max (bornes forcées), vide: "texte"}
+// Une valeur null coupe aussi la ligne (mesure inconnue, comme « ---- » sur le spa).
+function courbe(series, o) {
+  o = o || {};
+  const W = 360, H = o.h || 190, axes = o.axes !== false, L = axes ? 30 : 4, B = axes ? 20 : 6, T = 6;
+  const heures = o.heures || 24, fin = o.maintenant || Math.floor(Date.now() / 60000), x0 = fin - heures * 60;
+  const trou = o.trou || 30, unite = o.unite == null ? "°" : o.unite;
+  let lo = Infinity, hi = -Infinity;
+  const borne = v => { if (v != null && isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+  series.forEach(se => { (se.pts || []).forEach(p => p[0] >= x0 && borne(p[1])); (se.consigne || []).forEach(p => p[0] >= x0 && borne(p[1])); });
+  if (o.min != null) lo = o.min;
+  if (o.max != null) hi = o.max;
+  if (!(lo <= hi)) { lo = 15; hi = 22; }
+  lo = Math.floor(lo - 0.5); hi = Math.ceil(hi + 0.5);
+  const x = m => L + (W - L - 4) * Math.min(1, Math.max(0, (m - x0) / (heures * 60)));
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  let g = '<svg class="courbe" viewBox="0 0 ' + W + " " + H + '" role="img">';
+  if (axes) {
+    for (let k = 0; k <= 3; k++) {
+      const v = lo + (hi - lo) * k / 3, yy = y(v).toFixed(1);
+      g += '<line x1="' + L + '" x2="' + W + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line)"/><text x="' + (L - 5) + '" y="' + (+yy + 4) + '" font-size="10" text-anchor="end" fill="var(--muted)">' + Math.round(v) + unite + "</text>";
+    }
+    const pas = heures <= 24 ? 6 : heures <= 48 ? 12 : 24;
+    for (let m = Math.ceil(x0 / 60) * 60; m <= fin; m += 60) {
+      const d = new Date(m * 60000), h = d.getHours();
+      if (h % pas || (pas === 24 && h)) continue;
+      const xx = x(m);
+      if (xx > L + 10 && xx < W - 14) g += '<text x="' + xx.toFixed(1) + '" y="' + (H - 4) + '" font-size="10" text-anchor="middle" fill="var(--muted)">' + (pas === 24 ? pad(d.getDate()) + "/" + pad(d.getMonth() + 1) : pad(h) + ":00") + "</text>";
+    }
+  }
+  // Trace une suite de points en coupant aux valeurs inconnues et aux trous de plus de `trou` minutes ; `marches` :
+  // chaque valeur tient jusqu'au point suivant (consigne).
+  const trace = (pts, marches) => {
+    let d = "", prec = null;
+    pts.forEach((p, i) => {
+      if (p[0] < x0 || p[1] == null) { prec = null; return; }
+      const xx = x(p[0]).toFixed(1), yy = y(p[1]).toFixed(1);
+      d += (prec && p[0] - prec[0] <= trou ? "L" : "M") + xx + " " + yy;
+      const suiv = pts[i + 1];
+      if (marches && suiv && suiv[0] - p[0] <= trou) d += "L" + x(suiv[0]).toFixed(1) + " " + yy;
+      prec = p;
+    });
+    return d;
+  };
+  series.forEach(se => {
+    const c = se.chauffe || [];
+    c.forEach((p, i) => {
+      if (!i || !(p[1] > 0) || p[0] < x0 || p[0] - c[i - 1][0] > trou) return;
+      const xa = x(c[i - 1][0]);
+      g += '<rect x="' + xa.toFixed(1) + '" y="' + (H - B - 5) + '" width="' + Math.max(1, x(p[0]) - xa).toFixed(1) + '" height="5" fill="var(--warm)" opacity="' + (0.35 + Math.min(100, p[1]) / 160).toFixed(2) + '"/>';
+    });
+    const sp = se.consigne ? trace(se.consigne, true) : "";
+    if (sp) g += '<path d="' + sp + '" fill="none" stroke="var(--muted)" stroke-width="1.3" stroke-dasharray="4 3"/>';
+  });
+  let rien = true;
+  series.forEach(se => {
+    const d = trace(se.pts || [], false);
+    if (d) { rien = false; g += '<path d="' + d + '" fill="none" stroke="' + (se.couleur || "var(--accent)") + '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>'; }
+  });
+  if (rien && o.vide) g += '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="13" fill="var(--muted)">' + esc(o.vide) + "</text>";
+  return g + "</svg>";
+}
 function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("v"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("v"), 2400); }
 
 const SOCLE = {

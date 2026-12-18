@@ -16,7 +16,9 @@ class StockageFichier : public Stockage {
     const char* chemin_;
 };
 
-// Monte LittleFS (le formate s'il est illisible), ouvre l'historique et planifie ses écritures.
+// Monte LittleFS (le formate s'il est illisible), ouvre l'historique et planifie ses écritures (échecs et pertes
+// signalés au journal). Refuse un fichier de plus de 40 Ko : LittleFS a besoin d'autant de place libre pour le
+// réécrire.
 bool historiqueFlash(Historique& h, StockageFichier& s, size_t tailleEnreg, uint32_t capacite, uint16_t version);
 
 }  // namespace socle
