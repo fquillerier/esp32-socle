@@ -39,7 +39,32 @@ bool StockageFichier::vider(size_t tailleTotale) {
     return fait == tailleTotale;
 }
 
+// LittleFS recopie un fichier modifié : il faut autant de place libre que sa taille. Dans la partition de 128 Ko,
+// au-delà de 40 Ko l'écriture finit par échouer (radiateurs 1.9.2 : 72 Ko, « Historique non enregistré »).
+static const size_t TAILLE_MAX_FICHIER = 40 * 1024;
+
+// Écriture planifiée : le journal dit quand elle se met à échouer, puis quand elle reprend (pas toutes les 30 min).
+static void ecrireEtSignaler(Historique& h) {
+    static bool enEchec = false;
+    static uint32_t perdusSignales = 0;
+    bool ok = h.ecrire();
+    if (!ok && !enEchec)
+        noyau().journal('E', "Historique non enregistré (%u relevés en attente)", (unsigned)h.enAttente());
+    if (ok && enEchec) noyau().journal('S', "Historique de nouveau enregistré");
+    if (h.perdus() != perdusSignales) {
+        noyau().journal('E', "Historique : %lu relevés perdus (file pleine)",
+                        (unsigned long)(h.perdus() - perdusSignales));
+        perdusSignales = h.perdus();
+    }
+    enEchec = !ok;
+}
+
 bool historiqueFlash(Historique& h, StockageFichier& s, size_t tailleEnreg, uint32_t capacite, uint16_t version) {
+    size_t taille = Historique::tailleFichier(tailleEnreg, capacite);
+    if (taille > TAILLE_MAX_FICHIER) {
+        noyau().journal('E', "Historique de %u Ko refusé (40 Ko au plus) : désactivé", (unsigned)(taille / 1024));
+        return false;
+    }
     if (!LittleFS.begin(true)) {
         noyau().journal('E', "Mémoire flash (LittleFS) illisible : historique désactivé");
         return false;
@@ -47,7 +72,7 @@ bool historiqueFlash(Historique& h, StockageFichier& s, size_t tailleEnreg, uint
     bool ok = h.ouvrir(&s, tailleEnreg, capacite, version);
     noyau().journal(ok ? 'S' : 'E', "Historique : %lu enregistrements%s", (unsigned long)h.nombre(),
                     ok ? "" : " (fichier impossible à créer)");
-    noyau().chaque(ECRITURE_MS, [&h] { h.ecrire(); });
+    noyau().chaque(ECRITURE_MS, [&h] { ecrireEtSignaler(h); });
     noyau().avantRedemarrage([&h] { h.ecrire(); });
     return ok;
 }

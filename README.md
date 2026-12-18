@@ -13,7 +13,8 @@ socle fournit le reste, identique partout :
 | Web | serveur, application compressée, mot de passe, API, journal | ✅ 0.2 |
 | Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
-| Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées | ✅ 0.5 |
+| Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées ; une écriture qui échoue ne fait rien avancer, au plus 64 relevés en attente, fichier limité à 40 Ko (leçons des radiateurs) | ✅ 0.23 |
+| Courbe | `courbe(series, o)` dans `socle.js` : courbe SVG commune (mesure, consigne en pointillé, bandeau de chauffe, trous coupés), reprise des radiateurs | ✅ 0.23 |
 | Météo | température extérieure lue par le téléphone chez Open-Meteo (comme le spa) ; le module ne garde que le lieu | ✅ 0.21 |
 | Sécurité | actions (POST) acceptées seulement depuis l'application (en-tête X-Socle, contre les pages piégées), versions signées (ECDSA P-256) vérifiées avant installation | ✅ 0.9 |
 | Surveillance | contrôle du réseau toutes les 15 min (connexion libre, ping de la box), redémarrage après 30 min sans réseau (repris du spa) | ✅ 0.9 |

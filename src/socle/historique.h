@@ -7,6 +7,10 @@
 // et sont écrits par paquets (toutes les 30 min et avant un redémarrage prévu) pour ménager la flash : une
 // coupure de courant perd au plus les 30 dernières minutes.
 //
+// Écriture qui échoue (0.23, leçon des radiateurs 2.0.1) : rien n'avance, ni la position ni le nombre, et les
+// enregistrements restent en attente pour l'écriture suivante. Au plus EN_ATTENTE_MAX attendent : au-delà, le plus
+// ancien est perdu (compté par perdus()), jamais de mémoire en plus.
+//
 // Le stockage est abstrait (fichier LittleFS sur l'ESP32, mémoire pour les tests sur PC).
 
 #include <stddef.h>
@@ -33,9 +37,13 @@ class Historique {
     bool ouvrir(Stockage* s, size_t tailleEnreg, uint32_t capacite, uint16_t version);
     // Ajoute un enregistrement (mis en attente). Écrit d'office si la file d'attente est pleine.
     void ajouter(const void* enreg);
-    // Écrit les enregistrements en attente.
+    // Écrit les enregistrements en attente. Faux si l'écriture a échoué (ils restent alors en attente).
     bool ecrire();
     size_t enAttente() const { return nAttente_; }
+    // Enregistrements perdus parce que la file d'attente était pleine et l'écriture impossible.
+    uint32_t perdus() const { return perdus_; }
+    // Taille du fichier pour `capacite` enregistrements de `tailleEnreg` octets.
+    static size_t tailleFichier(size_t tailleEnreg, uint32_t capacite);
     uint32_t nombre() const { return nombre_ + (uint32_t)nAttente_; }
     // Parcourt, du plus ancien au plus récent, ceux dont l'heure est >= depuis (en attente compris).
     void parcourir(uint32_t depuis, const std::function<void(const uint8_t* enreg)>& f);
@@ -54,6 +62,7 @@ class Historique {
     uint16_t version_ = 0;
     uint8_t attente_[EN_ATTENTE_MAX][TAILLE_MAX];
     size_t nAttente_ = 0;
+    uint32_t perdus_ = 0;
 };
 
 }  // namespace socle

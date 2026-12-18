@@ -199,6 +199,69 @@ int main() {
         CHECK(h3.ouvrir(&mem, sizeof(E), 10, 2) && h3.nombre() == 0, "format changé : effacé");
     }
 
+    // Historique : écriture qui échoue (rien n'avance, rien ne fuit)
+    {
+        struct Panne : Stockage {
+            std::string d;
+            bool enPanne = false;
+            bool lire(size_t p, void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(o, d.data() + p, k);
+                return true;
+            }
+            bool ecrire(size_t p, const void* o, size_t k) override {
+                if (enPanne || p + k > d.size()) return false;
+                memcpy(&d[p], o, k);
+                return true;
+            }
+            bool vider(size_t t) override {
+                d.assign(t, '\0');
+                return true;
+            }
+        } mem;
+        struct E {
+            uint32_t t;
+            uint32_t v;
+        };
+        Historique h;
+        CHECK(h.ouvrir(&mem, sizeof(E), 100, 1), "ouverture");
+        for (uint32_t i = 1; i <= 5; i++) {
+            E e{i, i};
+            h.ajouter(&e);
+        }
+        CHECK(h.ecrire() && h.nombre() == 5, "5 écrits");
+        mem.enPanne = true;
+        for (uint32_t i = 6; i <= 8; i++) {
+            E e{i, i};
+            h.ajouter(&e);
+        }
+        CHECK(!h.ecrire() && h.enAttente() == 3 && h.nombre() == 8, "échec : gardés en attente");
+        Historique relu;
+        CHECK(relu.ouvrir(&mem, sizeof(E), 100, 1) && relu.nombre() == 5, "fichier inchangé : %u", relu.nombre());
+        for (uint32_t i = 9; i <= 9 + Historique::EN_ATTENTE_MAX; i++) {
+            E e{i, i};
+            h.ajouter(&e);
+        }
+        CHECK(h.enAttente() == Historique::EN_ATTENTE_MAX && h.perdus() == 4, "file bornée : %u en attente, %u perdus",
+              (unsigned)h.enAttente(), (unsigned)h.perdus());
+        mem.enPanne = false;
+        CHECK(h.ecrire() && h.enAttente() == 0, "reprise");
+        uint32_t premier = 0, dernier = 0, vus = 0, avant = 0;
+        bool ordre = true;
+        h.parcourir(0, [&](const uint8_t* r) {
+            uint32_t t;
+            memcpy(&t, r, 4);
+            if (!vus) premier = t;
+            if (vus && t <= avant) ordre = false;
+            avant = dernier = t;
+            vus++;
+        });
+        CHECK(
+            vus == 5 + Historique::EN_ATTENTE_MAX && premier == 1 && dernier == 9 + Historique::EN_ATTENTE_MAX && ordre,
+            "après reprise : %u relevés, %u..%u", vus, premier, dernier);
+        CHECK(Historique::tailleFichier(8, 4096) == 20 + 32768, "taille du fichier");
+    }
+
     printf("%d vérifications, %d échec(s)\n", n, ko);
     return ko ? 1 : 0;
 }
