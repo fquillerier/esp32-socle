@@ -26,7 +26,15 @@ async function api(chemin, opt) {
   // En-tête X-Socle : le module refuse toute action (POST) qui ne vient pas de l'application (protection CSRF).
   const o = Object.assign({cache: "no-store"}, opt || {});
   o.headers = Object.assign({"X-Socle": "1"}, o.headers || {});
-  const r = await fetch(chemin, o);
+  // Délai de 10 s (60 s pour un envoi de fichier) : le serveur du module traite une requête à la fois ; une
+  // réponse perdue (Wi-Fi, module occupé) bloquait sinon la page jusqu'au délai du navigateur (une minute ou plus),
+  // et avec elle toutes les lectures suivantes (Espion vide, puis figé).
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const delai = ctl ? setTimeout(() => ctl.abort(), o.body ? 60000 : 10000) : 0;
+  if (ctl && !o.signal) o.signal = ctl.signal;
+  try { return await lireReponse(await fetch(chemin, o), o); } finally { clearTimeout(delai); }
+}
+async function lireReponse(r, o) {
   // Session absente ou expirée : lecture seule. La connexion ne s'ouvre que pour une action (jamais pour une lecture
   // de fond, qui viderait le champ pendant la saisie), et jamais si elle est déjà ouverte.
   if (r.status === 401) { SOCLE.connecte = false; majVerrou(); if (o.method === "POST" && !$("cx-ov").classList.contains("v")) connexion(); throw new Error(401); }
