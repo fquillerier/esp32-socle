@@ -25,6 +25,11 @@ struct Identite {
     // Clé publique (PEM, ECDSA P-256) des versions publiées : la mise à jour en ligne refuse tout fichier qui
     // n'est pas signé par la CI de l'appareil. nullptr : signature non exigée (seulement l'empreinte SHA-256).
     const char* clePublique;
+    // 0.25.0 : nom réseau de la page s'il diffère de `nom` (qui reste celui des sujets MQTT, de Home Assistant et
+    // de la sauvegarde). Ex. le spa : nom "jacuzzi", nomReseau "spa" donne http://spa.local ; l'ancien
+    // http://jacuzzi.local répond encore. nullptr : `nom`.
+    const char* nomReseau;
+    const char* hote() const { return nomReseau && *nomReseau ? nomReseau : nom; }
 };
 
 // Fuseau horaire de la France (heure d'été européenne).
