@@ -1,10 +1,10 @@
 #include "reseau.h"
 
 #include <ESPmDNS.h>
-#include <mdns.h>
-#include <string.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <mdns.h>
+#include <string.h>
 
 #include "json.h"
 #include "noyau.h"
