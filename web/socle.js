@@ -200,6 +200,10 @@ async function chargerModule() {
   // Une page restée ouverte (onglet en mémoire) garde l'ancien code après une mise à jour : dès que le module
   // annonce une autre version que celle vue à l'ouverture, la page se recharge (une fois par version).
   const v = SOCLE.module && !SOCLE.demo ? SOCLE.module.version : null;
+  if (v && v === majAttendue()) {  // la version installée depuis ce téléphone tourne : étape « Mise à jour réussie »
+    try { localStorage.removeItem("majVer"); } catch (e) {}
+    SOCLE.majOk = true; toast("Mise à jour réussie : version " + v); setTimeout(() => show("maj"), 0);
+  }
   if (v) {
     if (!SOCLE.versionPage) SOCLE.versionPage = v;
     else if (v !== SOCLE.versionPage) {
@@ -264,10 +268,25 @@ async function chargerMaj(force) {
     } catch (e) { REL = REL || []; }
   }
   afficherMaj();
-  if (u.etat === "telechargement") setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), 1500);
+  if (u.etat === "telechargement" || majAttendue()) setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), u.etat === "telechargement" ? 1500 : 3000);
+}
+// Étapes d'une installation lancée depuis ce téléphone (0.24.0, comme sur le spa) : la version visée est gardée
+// le temps de l'installation, pour reconnaître l'arrivée de la nouvelle version après le redémarrage.
+function majAttendue() { try { return localStorage.getItem("majVer") || ""; } catch (e) { return ""; } }
+function etapesMaj(u) {
+  const v = majAttendue(), pct = Math.max(0, u.progression || 0);
+  let cur = -1;
+  if (SOCLE.majOk) cur = 5;
+  else if (u.etat === "fait" || u.etat === "redemarrage") cur = 3;
+  else if (u.etat === "telechargement") cur = pct >= 100 ? 2 : 1;
+  else if (v && v !== u.version && !String(u.etat).startsWith("erreur")) cur = 0;
+  const L = ["Préparation : le module redémarre", "Téléchargement depuis GitHub" + (cur === 1 ? " : " + pct + " %" : ""), "Vérification et écriture", "Redémarrage du module", "Mise à jour réussie"];
+  $("u-etapes").classList.toggle("hide", cur < 0);
+  $("u-etapes").innerHTML = cur < 0 ? "" : L.map((n, i) => '<li class="' + (i < cur ? "done" : i === cur ? "cur" : "") + '"><i>' + (i < cur ? "✓" : i + 1) + "</i>" + esc(n) + "</li>").join("");
 }
 function afficherMaj() {
   const u = SOCLE.majEtat; if (!u) return;
+  etapesMaj(u);
   const rels = REL || [], cur = u.version;
   // La plus récente : celle de la liste GitHub (lue par le téléphone) ou celle vue par le module (son manifeste).
   let derV = rels[0] ? rels[0].tag_name.slice(1) : "";
@@ -293,6 +312,7 @@ function afficherMaj() {
 }
 // Le module lit lui-même le manifeste de la version choisie (adresse et empreinte SHA-256).
 async function installerRel(rel, force) {
+  try { localStorage.setItem("majVer", rel.tag_name.slice(1)); } catch (e) {}
   if (await post("/api/maj/installer", {ver: rel.tag_name.slice(1), force: force ? 1 : 0}, "Le module redémarre, puis installe la version (1 à 2 min)")) chargerMaj(false);
 }
 $("u-inst").onclick = () => { const v = $("u-ver").textContent, r = {tag_name: "v" + v}; if (v && confirm("Installer la version " + r.tag_name.slice(1) + " ? Le module redémarre ensuite.")) installerRel(r, false); };
