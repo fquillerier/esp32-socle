@@ -3,6 +3,8 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <mdns.h>
+#include <string.h>
 
 #include "json.h"
 #include "noyau.h"
@@ -44,7 +46,7 @@ void Reseau::demarrer() {
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     WiFi.setAutoReconnect(true);
 
-    g_wm.setHostname(id.nom);
+    g_wm.setHostname(id.hote());
     g_wm.setTitle(id.titre);
     g_wm.setConfigPortalBlocking(false);  // l'appareil continue de tourner pendant le portail
     g_wm.setConfigPortalTimeout(PORTAIL_S);
@@ -95,14 +97,23 @@ void Reseau::boucle() {
         // 0.24.1 : à chaque reconnexion, mDNS et serveur web repartent de zéro. Avant, MDNS.begin() sans end() et
         // un serveur gardé depuis le portail pouvaient laisser la page injoignable depuis le réseau.
         MDNS.end();
-        if (MDNS.begin(id.nom)) MDNS.addService("http", "tcp", 80);
+        if (MDNS.begin(id.hote())) {
+            MDNS.addService("http", "tcp", 80);
+            if (strcmp(id.hote(), id.nom) != 0) {  // l'ancien nom répond aussi, à la même adresse
+                mdns_ip_addr_t a = {};
+                a.addr.type = ESP_IPADDR_TYPE_V4;
+                a.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
+                mdns_delegate_hostname_remove(id.nom);
+                mdns_delegate_hostname_add(id.nom, &a);
+            }
+        }
         if (!web().demarre())
             web().demarrer();
         else
             web().relancer();
         // Une seule ligne pour le Wi-Fi et le serveur web (avant 0.20 : trois lignes à chaque démarrage).
         noyau().journal('S', "Wi-Fi « %s », %d dBm (%s), IP %s, http://%s.local%s", WiFi.SSID().c_str(), WiFi.RSSI(),
-                        qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.nom,
+                        qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.hote(),
                         web().motDePasseDefini() ? ", mot de passe actif" : "");
         if (quandConnecte_) quandConnecte_();
     } else if (!c && etaitConnecte_) {
@@ -195,7 +206,7 @@ std::string Reseau::jsonEtat() const {
                     ",\"bssid\":" + jsonTexte(c ? WiFi.BSSIDstr().c_str() : "") +
                     ",\"canal\":" + std::to_string(c ? WiFi.channel() : 0) + ",\"ip\":" + jsonTexte(ip().c_str()) +
                     ",\"mac\":" + jsonTexte(WiFi.macAddress().c_str()) +
-                    ",\"nom\":" + jsonTexte((std::string(noyau().identite().nom) + ".local").c_str()) +
+                    ",\"nom\":" + jsonTexte((std::string(noyau().identite().hote()) + ".local").c_str()) +
                     ",\"recherche\":" + jsonBool(recherche_) + ",\"rechercheEchec\":" + jsonBool(rechercheEchec_) +
                     ",\"rechercheA\":" + std::to_string(rechercheA_) + ",\"travail\":" + std::to_string(travail_) +
                     ",\"dernier\":" + jsonTexte(dernier_.c_str()) + ",\"dernierOk\":" + jsonBool(dernierOk_) +
