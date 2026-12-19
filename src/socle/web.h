@@ -120,7 +120,7 @@ class Web {
 
     WebServer* serveur_ = nullptr;
     bool arrete_ = false;
-    Route routes_[48];
+    Route routes_[96];  // 0.23.1 : 48 ne suffisaient pas au spa (46 routes à lui + 23 du socle)
     size_t nroutes_ = 0;
     const uint8_t* app_ = nullptr;
     size_t appTaille_ = 0;
