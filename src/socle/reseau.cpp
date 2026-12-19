@@ -19,7 +19,10 @@ static WiFiManager g_wm;
 static const uint32_t CONNEXION_MS = 25000UL;  // délai pour rejoindre un nouveau réseau
 static const uint32_t PORTAIL_S =
     300;  // le portail se referme après 5 min sans action, le module réessaie son réseau...
-static const uint32_t PORTAIL_APRES_MS = 60000UL;  // et rouvre le portail s'il reste introuvable 1 min
+// ...et rouvre le portail s'il reste introuvable : 1 min sans réseau enregistré, 5 min avec (0.24.1 : une coupure de
+// la box ne doit pas faire basculer le module en point d'accès au bout d'une minute).
+static const uint32_t PORTAIL_APRES_MS = 60000UL;
+static const uint32_t PORTAIL_APRES_ENREGISTRE_MS = 300000UL;
 
 const char* Reseau::qualite(int r) {
     if (r >= -60) return "excellent";
@@ -91,6 +94,9 @@ void Reseau::boucle() {
     if (c && !etaitConnecte_) {
         if (portailOuvert_) portail(false);
         const Identite& id = noyau().identite();
+        // 0.24.1 : à chaque reconnexion, mDNS et serveur web repartent de zéro. Avant, MDNS.begin() sans end() et
+        // un serveur gardé depuis le portail pouvaient laisser la page injoignable depuis le réseau.
+        MDNS.end();
         if (MDNS.begin(id.hote())) {
             MDNS.addService("http", "tcp", 80);
             if (strcmp(id.hote(), id.nom) != 0) {  // l'ancien nom répond aussi, à la même adresse
@@ -104,7 +110,7 @@ void Reseau::boucle() {
         if (!web().demarre())
             web().demarrer();
         else
-            web().reprendre();
+            web().relancer();
         // Une seule ligne pour le Wi-Fi et le serveur web (avant 0.20 : trois lignes à chaque démarrage).
         noyau().journal('S', "Wi-Fi « %s », %d dBm (%s), IP %s, http://%s.local%s", WiFi.SSID().c_str(), WiFi.RSSI(),
                         qualite(WiFi.RSSI()), WiFi.localIP().toString().c_str(), id.hote(),
@@ -116,7 +122,9 @@ void Reseau::boucle() {
     }
     etaitConnecte_ = c;
     // Réseau introuvable depuis un moment, hors changement en cours : on rouvre le portail.
-    if (!c && !portailOuvert_ && !travail_ && essaiMs_ && maintenant - essaiMs_ > PORTAIL_APRES_MS) portail(true);
+    if (!c && !portailOuvert_ && !travail_ && essaiMs_ &&
+        maintenant - essaiMs_ > (g_wm.getWiFiIsSaved() ? PORTAIL_APRES_ENREGISTRE_MS : PORTAIL_APRES_MS))
+        portail(true);
 
     // Recherche asynchrone
     if (recherche_) {

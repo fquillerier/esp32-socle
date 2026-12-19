@@ -35,7 +35,11 @@ static esp_ping_handle_t g_ping = nullptr;
 // Requête HTTP vers soi-même, depuis une tâche à part (le serveur web tourne dans la boucle principale).
 static volatile int8_t g_http = -1;  // -1 en cours ou pas lancée, 0 échec, 1 réponse
 // Contrôle exécuté dans la tâche de fond commune du socle (le serveur web tourne dans la boucle principale).
+// 0.24.1 : sur l'adresse du module dans le réseau, plus sur 127.0.0.1 : le 19/12, la boucle locale répondait alors
+// que la page était injoignable depuis le réseau depuis 5 h.
 static bool controleHttp() {
+    uint32_t ip = (uint32_t)WiFi.localIP();  // octets dans l'ordre réseau, comme s_addr
+    if (!ip) return false;
     int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
     bool ok = false;
@@ -45,7 +49,7 @@ static bool controleHttp() {
     struct sockaddr_in a = {};
     a.sin_family = AF_INET;
     a.sin_port = htons(80);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_addr.s_addr = ip;
     if (lwip_connect(fd, (struct sockaddr*)&a, sizeof(a)) == 0) {
         static const char REQ[] = "GET /api/vie HTTP/1.0\r\n\r\n";
         if (lwip_send(fd, REQ, sizeof(REQ) - 1, 0) > 0) {
@@ -210,7 +214,7 @@ void Surveillance::boucle() {
     static bool attente = false, arme = false;
     static uint8_t echecs = 0, echecsConnexion = 0, echecsHttp = 0, memoireBasse = 0;
     static bool debut = true, attenteHttp = false;
-    static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0;
+    static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0, attenteHttpMs = 0;
     uint32_t maintenant = millis();
     if (debut) {
         debut = false;
@@ -279,6 +283,12 @@ void Surveillance::boucle() {
         return;
     }
     sansWifiMs = 0;
+    // 0.24.1 : un contrôle qui ne rend jamais la main (tâche de fond bloquée) bloquait tous les suivants sans rien
+    // dire. Au bout d'une minute, il compte comme un échec.
+    if (attenteHttp && g_http < 0 && maintenant - attenteHttpMs > 60000UL) {
+        noyau().journal('E', "Contrôle réseau : le contrôle du serveur web n'a pas abouti en 1 min");
+        g_http = 0;
+    }
     if (attenteHttp && g_http >= 0) {
         attenteHttp = false;
         if (g_http) {
@@ -325,6 +335,7 @@ void Surveillance::boucle() {
     if (SOCLE_CONTROLE_HTTP && !attenteHttp) {
         lancerHttp();
         attenteHttp = true;
+        attenteHttpMs = maintenant;
     }
 }
 

@@ -33,7 +33,7 @@ void Web::demarrer(uint16_t port) {
     if (serveur_) return;
     mdp_ = noyau().reglagesSocle().getString("mdp", "");
     noyau().reglagesSocle().getBytes("sessions", sessions_, sizeof(sessions_));
-    serveur_ = new WebServer(port);
+    serveur_ = new ServeurWeb(port);
     static const char* ENTETES[] = {"X-Socle", "Cookie"};
     serveur_->collectHeaders(ENTETES, 2);
 
@@ -152,7 +152,31 @@ void Web::demarrer(uint16_t port) {
 }
 
 void Web::boucle() {
-    if (serveur_ && !arrete_) serveur_->handleClient();
+    if (!serveur_ || arrete_) return;
+    serveur_->handleClient();
+    if (millis() - verifieMs_ >= 10000) verifierEcoute();
+}
+
+// 0.24.1 : après le portail de réglage, begin() pouvait échouer sans rien dire (bind du port 80 refusé tant que le
+// serveur du portail ne l'a pas libéré) : le module tournait, la page ne répondait plus jusqu'à la coupure. On
+// contrôle l'écoute toutes les 10 s et on relance ; toujours sourd après 2 min, on redémarre le module.
+void Web::verifierEcoute() {
+    uint32_t maintenant = millis();
+    verifieMs_ = maintenant;
+    if (serveur_->ecoute()) {
+        if (sourdDepuis_) noyau().journal('S', "Serveur web de nouveau à l'écoute");
+        sourdDepuis_ = 0;
+        return;
+    }
+    if (!sourdDepuis_) {
+        sourdDepuis_ = maintenant ? maintenant : 1;
+        noyau().journal('E', "Serveur web sourd (port 80 non ouvert), relance");
+    } else if (maintenant - sourdDepuis_ > 120000) {
+        noyau().journal('E', "Serveur web toujours sourd après 2 min : redémarrage");
+        noyau().redemarrer("serveur web sourd");
+        return;
+    }
+    serveur_->begin();
 }
 
 void Web::arreter() {
@@ -166,7 +190,16 @@ void Web::reprendre() {
     if (!serveur_ || !arrete_) return;
     serveur_->begin();
     arrete_ = false;
-    noyau().journal('S', "Serveur web repris");
+    verifieMs_ = millis() - 9000;  // premier contrôle 1 s après
+    noyau().journal('S', serveur_->ecoute() ? "Serveur web repris" : "Serveur web repris, port 80 pas encore libre");
+}
+
+void Web::relancer() {
+    if (!serveur_) return;
+    serveur_->stop();
+    serveur_->begin();
+    arrete_ = false;
+    verifieMs_ = millis() - 9000;
 }
 
 void Web::route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool protegee) {
