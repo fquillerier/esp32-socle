@@ -614,6 +614,22 @@ function demoApi(chemin, opt) {
   return Promise.resolve(R[p] || {});
 }
 
+// ---------- confirmations dans la page (0.23.2) : remplace la boîte OK du navigateur, pour le socle comme pour
+// l'appareil. confirm(texte) ouvre la boîte et répond false ; « Confirmer » rejoue le même appui (clic ou choix de
+// fichier), et confirm répond alors true.
+const CF = {el: null, ev: "click", ok: null};
+document.addEventListener("click", e => { if (!e.target.closest("#cf-ov")) { CF.el = e.target; CF.ev = "click"; } }, true);
+document.addEventListener("change", e => { CF.el = e.target; CF.ev = "change"; }, true);
+window.confirm = function (msg) {
+  if (CF.ok === msg) { CF.ok = null; return true; }
+  const el = CF.el, ev = CF.ev;
+  $("cf-txt").textContent = msg; $("cf-ov").classList.add("v");
+  $("cf-non").onclick = () => $("cf-ov").classList.remove("v");
+  $("cf-form").onsubmit = e => { e.preventDefault(); $("cf-ov").classList.remove("v"); if (!el) return; CF.ok = msg;
+    if (ev === "click") el.click(); else el.dispatchEvent(new Event("change", {bubbles: true})); CF.ok = null; };
+  return false;
+};
+
 // ---------- démarrage
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // retour arrière : page en mémoire
 appliquerTheme();
