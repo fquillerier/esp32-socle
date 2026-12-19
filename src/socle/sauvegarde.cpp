@@ -16,7 +16,6 @@ Sauvegarde& sauvegarde() {
     return s;
 }
 
-static const char* const ESPACES[] = {"socle", "app"};
 // Jamais sauvegardés : secrets, données et compteurs du socle.
 static const char* const EXCLUES_SOCLE[] = {"mdp", "mq_mdp", "journal", "demarrages", "sessions"};
 
@@ -43,7 +42,10 @@ static std::string hex(const uint8_t* p, size_t n) {
 std::string Sauvegarde::exporter() const {
     const Identite& id = noyau().identite();
     std::string out = std::string("# socle-reglages ") + id.nom + " " + id.version + "\n";
-    for (const char* esp : ESPACES) {
+    const char* espaces[2] = {"socle", app_.c_str()};
+    for (int k = 0; k < 2; k++) {
+        const char* esp = espaces[k];
+        const char* nomFichier = k ? "app" : "socle";
         nvs_handle_t h;
         if (nvs_open(esp, NVS_READONLY, &h) != ESP_OK) continue;
         nvs_iterator_t it = nvs_entry_find("nvs", esp, NVS_TYPE_ANY);
@@ -51,8 +53,8 @@ std::string Sauvegarde::exporter() const {
             nvs_entry_info_t e;
             nvs_entry_info(it, &e);
             it = nvs_entry_next(it);
-            if (exclue(esp, e.key)) continue;
-            std::string ligne = std::string(esp) + "\t" + e.key + "\t";
+            if (exclue(nomFichier, e.key)) continue;
+            std::string ligne = std::string(nomFichier) + "\t" + e.key + "\t";
             bool ok = true;
             switch (e.type) {
                 case NVS_TYPE_STR: {
@@ -125,7 +127,7 @@ std::string Sauvegarde::importer(const std::string& texte, int& ecrites) {
         return std::string("ce fichier n'est pas une sauvegarde de « ") + id.nom + " »";
     nvs_handle_t hs[2] = {0, 0};
     for (int k = 0; k < 2; k++)
-        if (nvs_open(ESPACES[k], NVS_READWRITE, &hs[k]) != ESP_OK) return "réglages inaccessibles";
+        if (nvs_open(k ? app_.c_str() : "socle", NVS_READWRITE, &hs[k]) != ESP_OK) return "réglages inaccessibles";
     size_t pos = texte.find('\n');
     while (pos != std::string::npos && pos + 1 < texte.size()) {
         size_t fin = texte.find('\n', pos + 1);
