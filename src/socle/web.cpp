@@ -194,6 +194,14 @@ void Web::reprendre() {
     noyau().journal('S', serveur_->ecoute() ? "Serveur web repris" : "Serveur web repris, port 80 pas encore libre");
 }
 
+void Web::relancer() {
+    if (!serveur_) return;
+    serveur_->stop();
+    serveur_->begin();
+    arrete_ = false;
+    verifieMs_ = millis() - 9000;
+}
+
 void Web::route(const char* chemin, HTTPMethod methode, Gestionnaire g, bool protegee) {
     if (nroutes_ >= sizeof(routes_) / sizeof(routes_[0])) {
         noyau().journal('E', "trop de routes web (%s)", chemin);

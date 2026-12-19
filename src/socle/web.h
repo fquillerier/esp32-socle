@@ -40,6 +40,7 @@ class Web {
     // rouvert après une perte du Wi-Fi démarrait son serveur sur le port 80 déjà pris par celui-ci.
     void arreter();
     void reprendre();
+    void relancer();  // stop() puis begin() : à chaque reconnexion du Wi-Fi
     void boucle();
 
     // Ajoute une route ; `protegee` : demande une session si le mot de passe est défini (sinon publique). Les routes
