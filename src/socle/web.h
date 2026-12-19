@@ -22,6 +22,13 @@
 
 namespace socle {
 
+// WebServer d'Arduino garde son WiFiServer en protégé : on l'expose pour savoir si le port 80 écoute vraiment.
+class ServeurWeb : public WebServer {
+  public:
+    using WebServer::WebServer;
+    bool ecoute() { return (bool)_server; }
+};
+
 class Web {
   public:
     using Gestionnaire = std::function<void()>;
@@ -118,8 +125,11 @@ class Web {
     bool depuisApplication();
     void installer(const Route& r);
 
-    WebServer* serveur_ = nullptr;
+    ServeurWeb* serveur_ = nullptr;
     bool arrete_ = false;
+    uint32_t verifieMs_ = 0;    // dernier contrôle de l'écoute
+    uint32_t sourdDepuis_ = 0;  // millis du premier contrôle raté (0 : écoute)
+    void verifierEcoute();
     Route routes_[96];  // 0.23.1 : 48 ne suffisaient pas au spa (46 routes à lui + 23 du socle)
     size_t nroutes_ = 0;
     const uint8_t* app_ = nullptr;
