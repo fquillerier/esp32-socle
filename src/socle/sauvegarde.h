@@ -18,12 +18,16 @@ class Sauvegarde {
     void demarrer();
     // Clé de l'appareil (espace « app ») à ne pas sauvegarder : une donnée, pas un paramètre (ex. "energie").
     void exclure(const char* cle) { exclues_.insert(cle); }
+    // Espace de réglages de l'appareil, s'il n'utilise pas « app » (ex. le spa : « jacuzzi »). Dans le fichier, il
+    // s'appelle toujours « app ». À appeler avant demarrer().
+    void espaceApp(const char* nom) { app_ = nom; }
 
   private:
     bool exclue(const char* espace, const char* cle) const;
     std::string exporter() const;
     std::string importer(const std::string& texte, int& ecrites);
     std::set<std::string> exclues_;
+    std::string app_ = "app";
 };
 
 Sauvegarde& sauvegarde();
