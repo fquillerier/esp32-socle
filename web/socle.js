@@ -197,6 +197,17 @@ $("rfBtn").onclick = () => location.reload();
 // ---------- état du module (en-tête, menu Plus, État du module)
 async function chargerModule() {
   try { SOCLE.module = await api("/api/module"); SOCLE.enLigne = true; } catch (e) { SOCLE.enLigne = false; }
+  // Une page restée ouverte (onglet en mémoire) garde l'ancien code après une mise à jour : dès que le module
+  // annonce une autre version que celle vue à l'ouverture, la page se recharge (une fois par version).
+  const v = SOCLE.module && !SOCLE.demo ? SOCLE.module.version : null;
+  if (v) {
+    if (!SOCLE.versionPage) SOCLE.versionPage = v;
+    else if (v !== SOCLE.versionPage) {
+      let deja = false;
+      try { deja = sessionStorage.getItem("socleRecharge") === v; sessionStorage.setItem("socleRecharge", v); } catch (e) {}
+      if (!deja) { location.reload(); return; }
+    }
+  }
   if (SOCLE.module && !SOCLE.demo) SOCLE.connecte = SOCLE.module.connecte !== false;
   majVerrou();
   afficherModule();
@@ -604,6 +615,7 @@ function demoApi(chemin, opt) {
 }
 
 // ---------- démarrage
+window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // retour arrière : page en mémoire
 appliquerTheme();
 chargerModule();
 setInterval(() => { chargerModule(); if (SOCLE.vue === "module") chargerJournalMini(); }, 10000);
