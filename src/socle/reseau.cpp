@@ -3,7 +3,6 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
-#include <mdns.h>
 #include <string.h>
 
 #include "json.h"
@@ -99,13 +98,6 @@ void Reseau::boucle() {
         MDNS.end();
         if (MDNS.begin(id.hote())) {
             MDNS.addService("http", "tcp", 80);
-            if (strcmp(id.hote(), id.nom) != 0) {  // l'ancien nom répond aussi, à la même adresse
-                mdns_ip_addr_t a = {};
-                a.addr.type = ESP_IPADDR_TYPE_V4;
-                a.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
-                mdns_delegate_hostname_remove(id.nom);
-                mdns_delegate_hostname_add(id.nom, &a);
-            }
         }
         if (!web().demarre())
             web().demarrer();
