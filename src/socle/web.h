@@ -29,17 +29,55 @@ class ServeurWeb : public WebServer {
     bool ecoute() { return (bool)_server; }
 
     // WebServer ne sert qu'une connexion à la fois et attend jusqu'à 5 s qu'elle envoie sa requête : une connexion
-    // ouverte d'avance et muette (Safari, iPhone) bloque alors toutes les autres. On la lâche dès qu'une autre attend
-    // (après 250 ms), et dans tous les cas après 1,5 s sans un octet. Appelé avant chaque handleClient().
-    void lacherMuet() {
-        if (_currentStatus != HC_WAIT_READ) return;
-        if (_currentClient.connected() && _currentClient.available()) return;
-        unsigned long d = millis() - _statusChange;
-        if (d < 250 || (d < 1500 && !_server.hasClient())) return;
-        _currentClient.stop();
-        _currentClient = WiFiClient();
-        _currentStatus = HC_NONE;
+    // ouverte d'avance et muette (Safari, iPhone) bloquait toutes les autres. 0.25.6 : les connexions acceptées
+    // attendent dans une petite file, et on sert la première qui envoie sa requête. Une connexion muette n'est
+    // fermée qu'après 10 s, ou quand la file est pleine : WebKit envoie parfois sa requête bien plus tard sur une
+    // connexion ouverte d'avance, et la couper (0.25.4, après 250 ms) l'empêchait d'afficher la page.
+    // Appelé avant chaque handleClient().
+    void trierClients() {
+        uint32_t t = millis();
+        while (_server.hasClient()) {
+            WiFiClient c = _server.available();
+            if (!c) break;
+            int libre = -1, vieux = 0;
+            for (int i = 0; i < N_FILE; i++) {
+                if (!file_[i] || !file_[i].connected()) {
+                    libre = i;
+                    break;
+                }
+                if ((int32_t)(depuis_[i] - depuis_[vieux]) < 0) vieux = i;
+            }
+            if (libre < 0) {
+                file_[vieux].stop();
+                libre = vieux;
+            }
+            file_[libre] = c;
+            depuis_[libre] = t;
+        }
+        for (int i = 0; i < N_FILE; i++) {
+            if (!file_[i]) continue;
+            if (!file_[i].connected() && !file_[i].available()) {
+                file_[i] = WiFiClient();
+            } else if (!file_[i].available() && t - depuis_[i] > 10000UL) {
+                file_[i].stop();
+                file_[i] = WiFiClient();
+            }
+        }
+        if (_currentStatus != HC_NONE) return;
+        int pret = -1;
+        for (int i = 0; i < N_FILE; i++)
+            if (file_[i] && file_[i].available() && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0)) pret = i;
+        if (pret < 0) return;
+        _currentClient = file_[pret];
+        _currentStatus = HC_WAIT_READ;
+        _statusChange = t;
+        file_[pret] = WiFiClient();
     }
+
+  private:
+    static const int N_FILE = 4;
+    WiFiClient file_[N_FILE];
+    uint32_t depuis_[N_FILE] = {};
 };
 
 class Web {
