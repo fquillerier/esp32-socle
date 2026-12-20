@@ -42,6 +42,7 @@ class Reseau {
     static const int MAX_POINTS = 30;
     void fin(bool ok, const String& message);
     void portail(bool ouvrir);
+    void lancerMdns(uint32_t maintenant);
     void routes();
 
     Point points_[MAX_POINTS];
@@ -58,6 +59,8 @@ class Reseau {
     bool dernierOk_ = true;
     uint32_t dernierA_ = 0;
     bool etaitConnecte_ = false;
+    bool mdnsOk_ = false, mdnsEchec_ = false;
+    uint32_t mdnsMs_ = 0;
     bool portailOuvert_ = false;
     uint32_t portailMs_ = 0, essaiMs_ = 0;
     std::function<void()> quandConnecte_;

@@ -75,6 +75,19 @@ void Reseau::portail(bool ouvrir) {
     }
 }
 
+void Reseau::lancerMdns(uint32_t maintenant) {
+    const Identite& id = noyau().identite();
+    bool avant = mdnsOk_;
+    mdnsMs_ = maintenant;
+    MDNS.end();
+    mdnsOk_ = MDNS.begin(id.hote()) && MDNS.addService("http", "tcp", 80);
+    if (!mdnsOk_ && (avant || !mdnsEchec_))
+        noyau().journal('E', "Nom %s.local non annoncé (mDNS refusé), nouvel essai dans 1 min", id.hote());
+    else if (mdnsOk_ && mdnsEchec_)
+        noyau().journal('S', "Nom %s.local annoncé", id.hote());
+    mdnsEchec_ = !mdnsOk_;
+}
+
 void Reseau::boucle() {
     uint32_t maintenant = millis();
     if (portailOuvert_) {
@@ -95,10 +108,7 @@ void Reseau::boucle() {
         const Identite& id = noyau().identite();
         // 0.24.1 : à chaque reconnexion, mDNS et serveur web repartent de zéro. Avant, MDNS.begin() sans end() et
         // un serveur gardé depuis le portail pouvaient laisser la page injoignable depuis le réseau.
-        MDNS.end();
-        if (MDNS.begin(id.hote())) {
-            MDNS.addService("http", "tcp", 80);
-        }
+        lancerMdns(maintenant);
         if (!web().demarre())
             web().demarrer();
         else
@@ -113,6 +123,8 @@ void Reseau::boucle() {
         noyau().journal('E', "Wi-Fi perdu, reconnexion");
     }
     etaitConnecte_ = c;
+    // 0.26.0 : mDNS refusé au démarrage → nouvel essai chaque minute tant que le Wi-Fi tient.
+    if (c && !mdnsOk_ && maintenant - mdnsMs_ > 60000UL) lancerMdns(maintenant);
     // Réseau introuvable depuis un moment, hors changement en cours : on rouvre le portail.
     if (!c && !portailOuvert_ && !travail_ && essaiMs_ &&
         maintenant - essaiMs_ > (g_wm.getWiFiIsSaved() ? PORTAIL_APRES_ENREGISTRE_MS : PORTAIL_APRES_MS))
