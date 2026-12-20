@@ -1,6 +1,7 @@
 #include "web.h"
 
 #include <esp_random.h>
+#include <lwip/sockets.h>
 #include <mbedtls/sha256.h>
 
 #include <cstdarg>
@@ -152,7 +153,9 @@ void Web::demarrer(uint16_t port) {
                 return;
             }
             serveur_->sendHeader("Content-Encoding", "gzip");
-            serveur_->send_P(200, "text/html; charset=utf-8", (const char*)app_, appTaille_);
+            serveur_->setContentLength(appTaille_);
+            serveur_->send(200, "text/html; charset=utf-8", "");
+            ecrire((const char*)app_, appTaille_);  // 0.25.3 : borné (voir ecrire)
         } else {
             serveur_->send(404, "text/plain", "introuvable");
         }
@@ -364,7 +367,7 @@ void Web::Flux::envoyer() {
         s_->setContentLength(CONTENT_LENGTH_UNKNOWN);
         s_->send(200, "application/json", "");
     }
-    if (n_) s_->sendContent(g_flux, n_);
+    if (n_) web().morceau(g_flux, n_);
     n_ = 0;
 }
 
@@ -401,14 +404,45 @@ void Web::Flux::fin() {
     fini_ = true;
     if (enMorceaux_) {
         envoyer();
-        s_->sendContent("");  // fin de la réponse par morceaux
+        web().morceau("", 0);  // fin de la réponse par morceaux
         return;
     }
     // Tout tient dans le tampon : une réponse d'une pièce, de taille connue.
     s_->sendHeader("Cache-Control", "no-store");
     s_->setContentLength(n_);
     s_->send(200, "application/json", "");
-    if (n_) s_->sendContent(g_flux, n_);
+    if (n_) web().ecrire(g_flux, n_);
+}
+
+bool Web::ecrire(const char* d, size_t n) {
+    if (!serveur_) return false;
+    WiFiClient c = serveur_->client();
+    size_t fait = 0;
+    while (fait < n) {
+        if (!c.connected()) return false;
+        size_t k = n - fait < 1436 ? n - fait : 1436;
+        size_t w = c.write((const uint8_t*)d + fait, k);
+        fait += w;
+        if (w < k) {  // l'appareil ne lit plus depuis 10 s : on abandonne la réponse
+            noyau().journal('W', "Envoi abandonné : %s ne lit plus la réponse (%s, %u/%u octets)",
+                            c.remoteIP().toString().c_str(), serveur_->uri().c_str(), (unsigned)fait, (unsigned)n);
+            // shutdown, pas stop() : c est une copie, stop() ne fermerait pas la connexion du serveur.
+            lwip_shutdown(c.fd(), SHUT_RDWR);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Web::morceau(const char* d, size_t n) {
+    if (!serveur_ || !serveur_->client().connected()) return false;
+    if (n == 0) {
+        serveur_->sendContent("", 0);  // « 0 » final, et WebServer sait que la réponse est finie
+        return true;
+    }
+    char tete[12];
+    int k = snprintf(tete, sizeof(tete), "%x\r\n", (unsigned)n);
+    return ecrire(tete, k) && ecrire(d, n) && ecrire("\r\n", 2);
 }
 
 void Web::fluxJson(const std::function<void(Flux&)>& ecrire) {

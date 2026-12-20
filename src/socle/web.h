@@ -80,6 +80,16 @@ class Web {
     };
     // À utiliser dans un gestionnaire : web().fluxJson([](Web::Flux& j) { j += "{..."; });
     void fluxJson(const std::function<void(Flux&)>& ecrire);
+    // 0.25.3 : envoi borné. WiFiClient::write (Arduino 2.0.9) attend jusqu'à 10 s par écriture quand l'appareil en
+    // face ne lit plus (téléphone en veille, répéteur Wi-Fi), sans fermer la connexion : une réponse de quelques
+    // dizaines de morceaux bloquait la boucle jusqu'au chien de garde (30 s). Une écriture incomplète ferme
+    // maintenant la connexion ; les écritures suivantes de la même réponse ne font plus rien.
+    // Écrit tel quel (réponse de taille connue). Faux si la connexion a été fermée.
+    bool ecrire(const char* d, size_t n);
+    // Un morceau d'une réponse « par morceaux » (après send(200, type, "") avec CONTENT_LENGTH_UNKNOWN) ; n = 0 :
+    // fin de la réponse. Remplace WebServer::sendContent.
+    bool morceau(const char* d, size_t n);
+    bool morceau(const String& s) { return morceau(s.c_str(), s.length()); }
     void ok();
     void erreur(const char* message);  // {"ok":false,"error":"..."} (code 200 : l'application lit le message)
     String arg(const char* nom);
