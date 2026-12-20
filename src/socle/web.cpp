@@ -3,6 +3,7 @@
 #include <esp_random.h>
 #include <lwip/sockets.h>
 #include <mbedtls/sha256.h>
+#include <rom/crc.h>
 
 #include <cstdarg>
 
@@ -145,13 +146,20 @@ void Web::demarrer(uint16_t port) {
             // 0.25.2 : la page (60 Ko et plus) n'est renvoyée que si elle a changé. Le navigateur la garde et
             // redemande avec son étiquette : même version, réponse 304 de quelques octets au lieu de la page entière,
             // qui occupait la boucle du module (et le bus du spa) plusieurs secondes à chaque ouverture.
-            String etiquette = String("\"") + noyau().identite().version + "-" + String((unsigned)appTaille_) + "\"";
-            serveur_->sendHeader("ETag", etiquette);
-            serveur_->sendHeader("Cache-Control", "no-cache");
+            // 0.25.6 : l'étiquette porte aussi une empreinte du contenu, et le 304 part sans Content-Type ni
+            // Content-Length (WebServer y mettait text/plain et 0 : Safari met à jour les en-têtes de sa copie avec
+            // ceux du 304, et pouvait afficher une page vide).
+            char etiquette[40];
+            snprintf(etiquette, sizeof(etiquette), "\"%s-%08x\"", noyau().identite().version, (unsigned)appCrc_);
             if (serveur_->header("If-None-Match") == etiquette) {
-                serveur_->send(304, "text/plain", "");
+                WiFiClient c = serveur_->client();
+                c.printf(
+                    "HTTP/1.1 304 Not Modified\r\nETag: %s\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                    etiquette);
                 return;
             }
+            serveur_->sendHeader("ETag", etiquette);
+            serveur_->sendHeader("Cache-Control", "no-cache");
             serveur_->sendHeader("Content-Encoding", "gzip");
             serveur_->setContentLength(appTaille_);
             serveur_->send(200, "text/html; charset=utf-8", "");
@@ -165,7 +173,7 @@ void Web::demarrer(uint16_t port) {
 
 void Web::boucle() {
     if (!serveur_ || arrete_) return;
-    serveur_->lacherMuet();
+    serveur_->trierClients();
     serveur_->handleClient();
     if (millis() - verifieMs_ >= 10000) verifierEcoute();
 }
@@ -272,6 +280,7 @@ void Web::installer(const Route& r) {
 void Web::application(const uint8_t* gz, size_t taille) {
     app_ = gz;
     appTaille_ = taille;
+    appCrc_ = crc32_le(0, gz, taille);
 }
 
 bool Web::autorise() {

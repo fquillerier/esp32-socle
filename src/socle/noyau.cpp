@@ -125,7 +125,10 @@ void Noyau::boucle() {
     }
     // Copie du journal en flash : régulière si changement, plus tôt après une erreur.
     if (journal_.dernier() != journalSauve_) {
+        // 0.25.6 : première copie 1 min après le démarrage (au lieu de 10), pour que les lignes du démarrage (cause,
+        // version) survivent à une coupure de courant juste après une mise à jour.
         uint32_t attente = erreurRecente_ ? JOURNAL_FLASH_ERREUR_MS : JOURNAL_FLASH_MS;
+        if (journalSauveMs_ == 0) attente = 60000UL;
         if (maintenant - journalSauveMs_ >= attente) sauverJournal();
     }
     if (redemarrageA_ && (int32_t)(maintenant - redemarrageA_) >= 0) {
