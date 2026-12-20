@@ -27,6 +27,19 @@ class ServeurWeb : public WebServer {
   public:
     using WebServer::WebServer;
     bool ecoute() { return (bool)_server; }
+
+    // WebServer ne sert qu'une connexion à la fois et attend jusqu'à 5 s qu'elle envoie sa requête : une connexion
+    // ouverte d'avance et muette (Safari, iPhone) bloque alors toutes les autres. On la lâche dès qu'une autre attend
+    // (après 250 ms), et dans tous les cas après 1,5 s sans un octet. Appelé avant chaque handleClient().
+    void lacherMuet() {
+        if (_currentStatus != HC_WAIT_READ) return;
+        if (_currentClient.connected() && _currentClient.available()) return;
+        unsigned long d = millis() - _statusChange;
+        if (d < 250 || (d < 1500 && !_server.hasClient())) return;
+        _currentClient.stop();
+        _currentClient = WiFiClient();
+        _currentStatus = HC_NONE;
+    }
 };
 
 class Web {
