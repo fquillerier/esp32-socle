@@ -34,8 +34,8 @@ void Web::demarrer(uint16_t port) {
     mdp_ = noyau().reglagesSocle().getString("mdp", "");
     noyau().reglagesSocle().getBytes("sessions", sessions_, sizeof(sessions_));
     serveur_ = new ServeurWeb(port);
-    static const char* ENTETES[] = {"X-Socle", "Cookie"};
-    serveur_->collectHeaders(ENTETES, 2);
+    static const char* ENTETES[] = {"X-Socle", "Cookie", "If-None-Match"};
+    serveur_->collectHeaders(ENTETES, 3);
 
     route("/api/journal", HTTP_GET, [this] {
         uint32_t depuis = a("depuis") ? strtoul(arg("depuis").c_str(), nullptr, 10) : 0;
@@ -141,8 +141,17 @@ void Web::demarrer(uint16_t port) {
         }
         // Toute autre adresse : l'application (elle gère sa navigation elle-même).
         if (app_) {
-            serveur_->sendHeader("Content-Encoding", "gzip");
+            // 0.25.2 : la page (60 Ko et plus) n'est renvoyée que si elle a changé. Le navigateur la garde et
+            // redemande avec son étiquette : même version, réponse 304 de quelques octets au lieu de la page entière,
+            // qui occupait la boucle du module (et le bus du spa) plusieurs secondes à chaque ouverture.
+            String etiquette = String("\"") + noyau().identite().version + "-" + String((unsigned)appTaille_) + "\"";
+            serveur_->sendHeader("ETag", etiquette);
             serveur_->sendHeader("Cache-Control", "no-cache");
+            if (serveur_->header("If-None-Match") == etiquette) {
+                serveur_->send(304, "text/plain", "");
+                return;
+            }
+            serveur_->sendHeader("Content-Encoding", "gzip");
             serveur_->send_P(200, "text/html; charset=utf-8", (const char*)app_, appTaille_);
         } else {
             serveur_->send(404, "text/plain", "introuvable");

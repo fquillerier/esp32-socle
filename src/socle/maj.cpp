@@ -234,10 +234,11 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     // Toujours sur une mémoire neuve : sauf juste après un démarrage, le module redémarre puis installe cette version
     // dès la vérification qui suit (20 s). Le 17/12, chaque téléchargement lancé juste après un démarrage a réussi,
     // tous les autres ont échoué (mémoire morcelée, Wi-Fi perdu en plein téléchargement, plantage).
-    // 0.25.1 : seulement si la mémoire le demande (moins de 100 Ko libres ou de 64 Ko d'un bloc, la connexion
-    // chiffrée en prend ~45 Ko) ou si une installation sans redémarrage vient d'échouer.
+    // 0.25.1 : seulement si la mémoire le demande ou si une installation sans redémarrage vient d'échouer.
+    // 0.25.2 : seuils relevés à 120 Ko libres et 80 Ko d'un bloc : le 20/12, le spa (130 Ko, bloc 71 Ko) est
+    // descendu à 3 Ko pendant le téléchargement, 97 réservations refusées ; la mise à jour est passée de justesse.
     uint32_t libre = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-    bool memoireJuste = libre < 100UL * 1024 || bloc < 64UL * 1024;
+    bool memoireJuste = libre < 120UL * 1024 || bloc < 80UL * 1024;
     direct_ = false;
     if (!redemarre_ && millis() > 5UL * 60 * 1000 && !memoireJuste && !echecDirect_) {
         direct_ = true;
