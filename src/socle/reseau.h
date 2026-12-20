@@ -59,7 +59,7 @@ class Reseau {
     bool dernierOk_ = true;
     uint32_t dernierA_ = 0;
     bool etaitConnecte_ = false;
-    bool mdnsOk_ = false, mdnsEchec_ = false;
+    bool mdnsOk_ = false, mdnsEchec_ = false, mdnsAttente_ = false, mdnsVu_ = false;
     uint32_t mdnsMs_ = 0;
     bool portailOuvert_ = false;
     uint32_t portailMs_ = 0, essaiMs_ = 0;

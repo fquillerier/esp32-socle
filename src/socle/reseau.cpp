@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <mdns.h>
 #include <string.h>
 
 #include "json.h"
@@ -75,17 +76,32 @@ void Reseau::portail(bool ouvrir) {
     }
 }
 
+// 0.26.0 : diagnostic mDNS. La tâche de fond interroge notre propre nom (2 s au plus) ; si personne ne répond,
+// mDNS est relancé. 1 = répond, 0 = muet, -1 = en attente.
+static volatile int g_mdnsRep = -1;
+static char g_mdnsIp[16];
+
+static void interrogerMdns() {
+    esp_ip4_addr_t ip = {};
+    esp_err_t e = mdns_query_a(noyau().identite().hote(), 2000, &ip);
+    if (e == ESP_OK) snprintf(g_mdnsIp, sizeof g_mdnsIp, IPSTR, IP2STR(&ip));
+    g_mdnsRep = e == ESP_OK ? 1 : 0;
+}
+
 void Reseau::lancerMdns(uint32_t maintenant) {
     const Identite& id = noyau().identite();
-    bool avant = mdnsOk_;
     mdnsMs_ = maintenant;
+    mdnsVu_ = false;  // nouvelle vérification 1 min après
     MDNS.end();
-    mdnsOk_ = MDNS.begin(id.hote()) && MDNS.addService("http", "tcp", 80);
-    if (!mdnsOk_ && (avant || !mdnsEchec_))
-        noyau().journal('E', "Nom %s.local non annoncé (mDNS refusé), nouvel essai dans 1 min", id.hote());
-    else if (mdnsOk_ && mdnsEchec_)
-        noyau().journal('S', "Nom %s.local annoncé", id.hote());
-    mdnsEchec_ = !mdnsOk_;
+    bool b = MDNS.begin(id.hote());
+    bool a = b && MDNS.addService("http", "tcp", 80);
+    if (!a && !mdnsEchec_)  // une seule ligne tant que l'échec dure ; nouvel essai chaque minute
+        noyau().journal('E', "mDNS : %s.local non annoncé (begin %s, addService %s)", id.hote(), b ? "OK" : "refusé",
+                        a ? "OK" : "refusé");
+    else if (a && mdnsEchec_)
+        noyau().journal('S', "mDNS : %s.local annoncé", id.hote());
+    mdnsOk_ = a;
+    mdnsEchec_ = !a;
 }
 
 void Reseau::boucle() {
@@ -125,6 +141,25 @@ void Reseau::boucle() {
     etaitConnecte_ = c;
     // 0.26.0 : mDNS refusé au démarrage → nouvel essai chaque minute tant que le Wi-Fi tient.
     if (c && !mdnsOk_ && maintenant - mdnsMs_ > 60000UL) lancerMdns(maintenant);
+    if (c && mdnsOk_ && !mdnsAttente_ && maintenant - mdnsMs_ > (mdnsVu_ ? 900000UL : 60000UL)) {
+        g_mdnsRep = -1;
+        if (noyau().enFond(interrogerMdns)) {
+            mdnsAttente_ = true;
+            mdnsMs_ = maintenant;
+        }
+    }
+    if (mdnsAttente_ && g_mdnsRep >= 0) {
+        mdnsAttente_ = false;
+        const char* h = noyau().identite().hote();
+        if (g_mdnsRep == 1) {
+            if (!mdnsVu_) noyau().journal('S', "mDNS : %s.local répond (%s)", h, g_mdnsIp);
+            mdnsVu_ = true;
+        } else {
+            noyau().journal('E', "mDNS : %s.local ne répond pas, relance", h);
+            mdnsVu_ = false;
+            lancerMdns(maintenant);
+        }
+    }
     // Réseau introuvable depuis un moment, hors changement en cours : on rouvre le portail.
     if (!c && !portailOuvert_ && !travail_ && essaiMs_ &&
         maintenant - essaiMs_ > (g_wm.getWiFiIsSaved() ? PORTAIL_APRES_ENREGISTRE_MS : PORTAIL_APRES_MS))
