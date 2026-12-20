@@ -173,10 +173,8 @@ void Web::demarrer(uint16_t port) {
 
 void Web::boucle() {
     if (!serveur_ || arrete_) return;
-    // 0.25.8 : retour au service standard de WebServer. La file de connexions (0.25.6-0.25.7) et la coupure des
-    // connexions muettes (0.25.4) ont rendu la page injoignable sur le LVI sans que la cause soit établie ; on les
-    // retire en attendant un test sur module avec le moniteur série.
-    serveur_->handleClient();
+    // 0.25.9 : la file de connexions revient, corrigée (aucune connexion qui a une requête n'est évincée, 8 places).
+    if (serveur_->trierClients()) serveur_->handleClient();
     if (millis() - verifieMs_ >= 10000) verifierEcoute();
 }
 
