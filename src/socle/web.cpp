@@ -173,8 +173,7 @@ void Web::demarrer(uint16_t port) {
 
 void Web::boucle() {
     if (!serveur_ || arrete_) return;
-    serveur_->trierClients();
-    serveur_->handleClient();
+    if (serveur_->trierClients()) serveur_->handleClient();
     if (millis() - verifieMs_ >= 10000) verifierEcoute();
 }
 

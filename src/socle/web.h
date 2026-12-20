@@ -33,15 +33,16 @@ class ServeurWeb : public WebServer {
     // attendent dans une petite file, et on sert la première qui envoie sa requête. Une connexion muette n'est
     // fermée qu'après 10 s, ou quand la file est pleine : WebKit envoie parfois sa requête bien plus tard sur une
     // connexion ouverte d'avance, et la couper (0.25.4, après 250 ms) l'empêchait d'afficher la page.
-    // Appelé avant chaque handleClient().
-    void trierClients() {
+    // Appelé avant handleClient(), qui n'est lancé que s'il y a une connexion à servir (renvoie true) : sinon
+    // WebServer accepterait lui-même la connexion suivante et l'attendrait 5 s, hors de la file (0.25.7).
+    bool trierClients() {
         uint32_t t = millis();
         while (_server.hasClient()) {
             WiFiClient c = _server.available();
             if (!c) break;
             int libre = -1, vieux = 0;
             for (int i = 0; i < N_FILE; i++) {
-                if (!file_[i] || !file_[i].connected()) {
+                if (file_[i].fd() < 0 || !file_[i].connected()) {
                     libre = i;
                     break;
                 }
@@ -55,7 +56,7 @@ class ServeurWeb : public WebServer {
             depuis_[libre] = t;
         }
         for (int i = 0; i < N_FILE; i++) {
-            if (!file_[i]) continue;
+            if (file_[i].fd() < 0) continue;
             if (!file_[i].connected() && !file_[i].available()) {
                 file_[i] = WiFiClient();
             } else if (!file_[i].available() && t - depuis_[i] > 10000UL) {
@@ -63,15 +64,17 @@ class ServeurWeb : public WebServer {
                 file_[i] = WiFiClient();
             }
         }
-        if (_currentStatus != HC_NONE) return;
+        if (_currentStatus != HC_NONE) return true;
         int pret = -1;
         for (int i = 0; i < N_FILE; i++)
-            if (file_[i] && file_[i].available() && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0)) pret = i;
-        if (pret < 0) return;
+            if (file_[i].fd() >= 0 && file_[i].available() && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0))
+                pret = i;
+        if (pret < 0) return false;
         _currentClient = file_[pret];
         _currentStatus = HC_WAIT_READ;
         _statusChange = t;
         file_[pret] = WiFiClient();
+        return true;
     }
 
   private:
