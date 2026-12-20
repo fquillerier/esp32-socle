@@ -39,46 +39,55 @@ class ServeurWeb : public WebServer {
     // WebServer accepterait lui-même la connexion suivante et l'attendrait 5 s, hors de la file (0.25.7).
     bool trierClients() {
         uint32_t t = millis();
-        while (_server.hasClient()) {
-            WiFiClient c = _server.available();
-            if (!c) break;
-            int libre = -1, vieux = 0;
-            for (int i = 0; i < N_FILE; i++) {
-                if (file_[i].fd() < 0) {
-                    libre = i;
-                    break;
-                }
-                if ((int32_t)(depuis_[i] - depuis_[vieux]) < 0) vieux = i;
-            }
-            if (libre < 0) {
-                file_[vieux].stop();
-                libre = vieux;
-            }
-            file_[libre] = c;
-            depuis_[libre] = t;
-        }
-        int pret = -1;
+        // 1. État de la file, en un seul passage : connexions fermées ou muettes depuis 10 s libérées.
+        int e[N_FILE];
         for (int i = 0; i < N_FILE; i++) {
+            e[i] = -2;  // place libre
             if (file_[i].fd() < 0) continue;
-            int e = etat(file_[i].fd());
-            if (e < 0 || (e == 0 && t - depuis_[i] > 10000UL)) {  // fermée par l'autre côté, ou muette depuis 10 s
+            e[i] = etat(file_[i].fd());
+            if (e[i] < 0 || (e[i] == 0 && t - depuis_[i] > 10000UL)) {
                 file_[i].stop();
                 file_[i] = WiFiClient();
-            } else if (e > 0 && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0)) {
-                pret = i;
+                e[i] = -2;
             }
         }
+        // 2. Nouvelles connexions : dans une place libre, sinon à la place de la plus ancienne muette. 0.25.9 : une
+        //    connexion qui a une requête n'est jamais évincée (iPhone et Chrome mobile en ouvrent jusqu'à 6 d'un coup,
+        //    et la 0.25.6 jetait justement celles qui portaient la requête) ; si la file est pleine de requêtes, la
+        //    nouvelle reste en attente dans lwIP jusqu'au tour suivant.
+        while (_server.hasClient()) {
+            int place = -1;
+            for (int i = 0; i < N_FILE && place < 0; i++)
+                if (e[i] == -2) place = i;
+            if (place < 0)
+                for (int i = 0; i < N_FILE; i++)
+                    if (e[i] == 0 && (place < 0 || (int32_t)(depuis_[i] - depuis_[place]) < 0)) place = i;
+            if (place < 0) break;
+            if (file_[place].fd() >= 0) file_[place].stop();
+            file_[place] = _server.available();
+            depuis_[place] = t;
+            e[place] = file_[place].fd() >= 0 ? etat(file_[place].fd()) : -1;
+            if (e[place] < 0) {
+                file_[place] = WiFiClient();
+                e[place] = -2;
+            }
+        }
+        // 3. Servir la plus ancienne connexion qui a une requête.
         bool servir = _currentStatus != HC_NONE;
-        if (!servir && pret >= 0) {
-            _currentClient = file_[pret];
-            _currentStatus = HC_WAIT_READ;
-            _statusChange = t;
-            file_[pret] = WiFiClient();
-            servir = true;
+        if (!servir) {
+            int pret = -1;
+            for (int i = 0; i < N_FILE; i++)
+                if (e[i] > 0 && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0)) pret = i;
+            if (pret >= 0) {
+                _currentClient = file_[pret];
+                _currentStatus = HC_WAIT_READ;
+                _statusChange = t;
+                file_[pret] = WiFiClient();
+                servir = true;
+            }
         }
         // 0.25.7 : WiFiClient::connected() (appelé par handleClient) lit errno sans le remettre à zéro ; une erreur
-        // laissée par une autre connexion (fermée par l'iPhone) faisait passer une connexion saine pour fermée, et
-        // plus aucune requête n'était servie. On part d'un errno neutre.
+        // laissée par une autre connexion faisait passer une connexion saine pour fermée. On part d'un errno neutre.
         if (servir) errno = EWOULDBLOCK;
         return servir;
     }
@@ -95,7 +104,7 @@ class ServeurWeb : public WebServer {
     }
 
   private:
-    static const int N_FILE = 4;
+    static const int N_FILE = 8;
     WiFiClient file_[N_FILE];
     uint32_t depuis_[N_FILE] = {};
 };
