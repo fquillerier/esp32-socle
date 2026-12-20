@@ -74,6 +74,7 @@ void Maj::echec(const String& pourquoi) {
     snprintf(etat_, sizeof(etat_), "erreur: %s", pourquoi.c_str());
     pct_ = -1;
     noyau().journal('E', "Mise à jour échouée : %s", pourquoi.c_str());
+    if (direct_) echecDirect_ = true;
 }
 
 // Corps du téléchargement : chaque sortie est un simple « return », pour que les objets locaux (dont le jeton des
@@ -233,10 +234,19 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     // Toujours sur une mémoire neuve : sauf juste après un démarrage, le module redémarre puis installe cette version
     // dès la vérification qui suit (20 s). Le 17/12, chaque téléchargement lancé juste après un démarrage a réussi,
     // tous les autres ont échoué (mémoire morcelée, Wi-Fi perdu en plein téléchargement, plantage).
-    if (!redemarre_ && millis() > 5UL * 60 * 1000) {
+    // 0.25.1 : seulement si la mémoire le demande (moins de 100 Ko libres ou de 64 Ko d'un bloc, la connexion
+    // chiffrée en prend ~45 Ko) ou si une installation sans redémarrage vient d'échouer.
+    uint32_t libre = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
+    bool memoireJuste = libre < 100UL * 1024 || bloc < 64UL * 1024;
+    direct_ = false;
+    if (!redemarre_ && millis() > 5UL * 60 * 1000 && !memoireJuste && !echecDirect_) {
+        direct_ = true;
+        noyau().journal('S', "%s : installation de %s sans redémarrage (mémoire %u Ko, bloc %u Ko)", qui, ver.c_str(),
+                        libre / 1024, bloc / 1024);
+    } else if (!redemarre_ && millis() > 5UL * 60 * 1000) {
         noyau().reglagesSocle().putString("maj_apres", ver);
-        noyau().journal('W', "%s : redémarrage, puis installation de %s (mémoire %u Ko, bloc %u Ko)", qui, ver.c_str(),
-                        ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+        noyau().journal('W', "%s : redémarrage, puis installation de %s (mémoire %u Ko, bloc %u Ko%s)", qui,
+                        ver.c_str(), libre / 1024, bloc / 1024, echecDirect_ ? ", après un échec" : "");
         strlcpy(etat_, "redemarrage", sizeof(etat_));
         noyau().redemarrer("mise à jour : mémoire à remettre d'un seul tenant", 1500);
         return "";

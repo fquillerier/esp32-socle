@@ -70,8 +70,9 @@ bool historiqueFlash(Historique& h, StockageFichier& s, size_t tailleEnreg, uint
         return false;
     }
     bool ok = h.ouvrir(&s, tailleEnreg, capacite, version);
-    noyau().journal(ok ? 'S' : 'E', "Historique : %lu enregistrements%s", (unsigned long)h.nombre(),
-                    ok ? "" : " (fichier impossible à créer)");
+    // 0.25.1 : la ligne de démarrage (« Historique : N relevés en flash ») est écrite par l'appareil, comme sur les
+    // radiateurs ; le socle ne note plus que l'échec (avant : deux lignes Historique à chaque démarrage du spa).
+    if (!ok) noyau().journal('E', "Historique : fichier impossible à créer");
     noyau().chaque(ECRITURE_MS, [&h] { ecrireEtSignaler(h); });
     noyau().avantRedemarrage([&h] { h.ecrire(); });
     return ok;
