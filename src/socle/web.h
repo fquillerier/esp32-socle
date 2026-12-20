@@ -158,6 +158,7 @@ class Web {
     size_t nroutes_ = 0;
     const uint8_t* app_ = nullptr;
     size_t appTaille_ = 0;
+    uint32_t appCrc_ = 0;  // empreinte du contenu, pour l'étiquette (ETag)
     String mdp_;
 };
 
