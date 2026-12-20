@@ -27,6 +27,10 @@ namespace socle {
 
 static const uint32_t TOUS_LES_MS = 900000UL;  // 15 min
 static const uint8_t REDEMARRER_APRES = 2;     // échecs de suite
+// 0.25.5 : après un échec du contrôle HTTP, nouvel essai toutes les 2 min (au lieu de 15) et redémarrage au 3e échec :
+// une page figée est traitée en 5 min environ au lieu de 30.
+static const uint32_t HTTP_REESSAI_MS = 120000UL;
+static const uint8_t HTTP_REDEMARRER_APRES = 3;
 
 static volatile int g_reponses = 0;
 static volatile bool g_fini = true;
@@ -297,8 +301,8 @@ void Surveillance::boucle() {
         } else {
             echecsHttp++;
             noyau().journal('E', "Contrôle réseau : le serveur web ne répond pas (%u/%u) · mémoire %u Ko, bloc %u Ko",
-                            echecsHttp, REDEMARRER_APRES, ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
-            if (echecsHttp >= REDEMARRER_APRES) noyau().redemarrer("surveillance : le serveur web ne répond plus");
+                            echecsHttp, HTTP_REDEMARRER_APRES, ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+            if (echecsHttp >= HTTP_REDEMARRER_APRES) noyau().redemarrer("surveillance : le serveur web ne répond plus");
         }
     }
     if (attente && g_fini) {
@@ -317,6 +321,11 @@ void Surveillance::boucle() {
             if (echecs >= REDEMARRER_APRES)
                 noyau().redemarrer("surveillance : réseau injoignable depuis environ 30 min");
         }
+    }
+    if (SOCLE_CONTROLE_HTTP && echecsHttp && !attenteHttp && maintenant - attenteHttpMs > HTTP_REESSAI_MS) {
+        lancerHttp();
+        attenteHttp = true;
+        attenteHttpMs = maintenant;
     }
     if (premier ? millis() < 60000UL : millis() - dernier < TOUS_LES_MS) return;
     premier = false;
