@@ -15,6 +15,8 @@
 
 #include <Arduino.h>
 #include <WebServer.h>
+#include <errno.h>
+#include <lwip/sockets.h>
 
 #include <cstring>
 #include <functional>
@@ -42,7 +44,7 @@ class ServeurWeb : public WebServer {
             if (!c) break;
             int libre = -1, vieux = 0;
             for (int i = 0; i < N_FILE; i++) {
-                if (file_[i].fd() < 0 || !file_[i].connected()) {
+                if (file_[i].fd() < 0) {
                     libre = i;
                     break;
                 }
@@ -55,26 +57,41 @@ class ServeurWeb : public WebServer {
             file_[libre] = c;
             depuis_[libre] = t;
         }
+        int pret = -1;
         for (int i = 0; i < N_FILE; i++) {
             if (file_[i].fd() < 0) continue;
-            if (!file_[i].connected() && !file_[i].available()) {
-                file_[i] = WiFiClient();
-            } else if (!file_[i].available() && t - depuis_[i] > 10000UL) {
+            int e = etat(file_[i].fd());
+            if (e < 0 || (e == 0 && t - depuis_[i] > 10000UL)) {  // fermée par l'autre côté, ou muette depuis 10 s
                 file_[i].stop();
                 file_[i] = WiFiClient();
+            } else if (e > 0 && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0)) {
+                pret = i;
             }
         }
-        if (_currentStatus != HC_NONE) return true;
-        int pret = -1;
-        for (int i = 0; i < N_FILE; i++)
-            if (file_[i].fd() >= 0 && file_[i].available() && (pret < 0 || (int32_t)(depuis_[i] - depuis_[pret]) < 0))
-                pret = i;
-        if (pret < 0) return false;
-        _currentClient = file_[pret];
-        _currentStatus = HC_WAIT_READ;
-        _statusChange = t;
-        file_[pret] = WiFiClient();
-        return true;
+        bool servir = _currentStatus != HC_NONE;
+        if (!servir && pret >= 0) {
+            _currentClient = file_[pret];
+            _currentStatus = HC_WAIT_READ;
+            _statusChange = t;
+            file_[pret] = WiFiClient();
+            servir = true;
+        }
+        // 0.25.7 : WiFiClient::connected() (appelé par handleClient) lit errno sans le remettre à zéro ; une erreur
+        // laissée par une autre connexion (fermée par l'iPhone) faisait passer une connexion saine pour fermée, et
+        // plus aucune requête n'était servie. On part d'un errno neutre.
+        if (servir) errno = EWOULDBLOCK;
+        return servir;
+    }
+
+    // État d'une connexion sans rien lire : 1 requête arrivée, 0 en attente, -1 fermée ou en erreur. N'utilise pas
+    // WiFiClient::connected(), trompé par un errno laissé par un autre appel.
+    static int etat(int fd) {
+        char b;
+        errno = 0;
+        int n = lwip_recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (n > 0) return 1;
+        if (n == 0) return -1;
+        return (errno == EWOULDBLOCK || errno == EAGAIN) ? 0 : -1;
     }
 
   private:
