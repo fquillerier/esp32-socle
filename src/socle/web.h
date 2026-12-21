@@ -30,13 +30,11 @@ class ServeurWeb : public WebServer {
     using WebServer::WebServer;
     bool ecoute() { return (bool)_server; }
 
-    // WebServer ne sert qu'une connexion à la fois et attend jusqu'à 5 s qu'elle envoie sa requête : une connexion
-    // ouverte d'avance et muette (Safari, iPhone) bloquait toutes les autres. 0.25.6 : les connexions acceptées
-    // attendent dans une petite file, et on sert la première qui envoie sa requête. Une connexion muette n'est
-    // fermée qu'après 10 s, ou quand la file est pleine : WebKit envoie parfois sa requête bien plus tard sur une
-    // connexion ouverte d'avance, et la couper (0.25.4, après 250 ms) l'empêchait d'afficher la page.
-    // Appelé avant handleClient(), qui n'est lancé que s'il y a une connexion à servir (renvoie true) : sinon
-    // WebServer accepterait lui-même la connexion suivante et l'attendrait 5 s, hors de la file (0.25.7).
+    // WebServer ne sert qu'une connexion à la fois et attend jusqu'à 5 s qu'elle envoie sa requête. Safari et Chrome
+    // mobile ouvrent d'avance des connexions muettes : elles attendent ici dans une file, et on sert la première qui
+    // envoie sa requête. Une connexion muette est fermée après 10 s, ou cède sa place quand la file est pleine ;
+    // une connexion qui porte une requête n'est jamais jetée. Renvoie true s'il y a une connexion à servir :
+    // handleClient() n'est appelé qu'alors, sinon il accepterait lui-même la suivante et l'attendrait 5 s.
     bool trierClients() {
         uint32_t t = millis();
         // 1. État de la file, en un seul passage : connexions fermées ou muettes depuis 10 s libérées.
@@ -51,10 +49,8 @@ class ServeurWeb : public WebServer {
                 e[i] = -2;
             }
         }
-        // 2. Nouvelles connexions : dans une place libre, sinon à la place de la plus ancienne muette. 0.25.9 : une
-        //    connexion qui a une requête n'est jamais évincée (iPhone et Chrome mobile en ouvrent jusqu'à 6 d'un coup,
-        //    et la 0.25.6 jetait justement celles qui portaient la requête) ; si la file est pleine de requêtes, la
-        //    nouvelle reste en attente dans lwIP jusqu'au tour suivant.
+        // 2. Nouvelles connexions : place libre, sinon celle de la plus ancienne muette ; sinon elles attendent
+        //    dans lwIP jusqu'au tour suivant.
         while (_server.hasClient()) {
             int place = -1;
             for (int i = 0; i < N_FILE && place < 0; i++)
@@ -86,14 +82,12 @@ class ServeurWeb : public WebServer {
                 servir = true;
             }
         }
-        // 0.25.7 : WiFiClient::connected() (appelé par handleClient) lit errno sans le remettre à zéro ; une erreur
-        // laissée par une autre connexion faisait passer une connexion saine pour fermée. On part d'un errno neutre.
+        // WiFiClient::connected() (appelé par handleClient) lit errno sans le remettre à zéro : errno neutre.
         if (servir) errno = EWOULDBLOCK;
         return servir;
     }
 
-    // État d'une connexion sans rien lire : 1 requête arrivée, 0 en attente, -1 fermée ou en erreur. N'utilise pas
-    // WiFiClient::connected(), trompé par un errno laissé par un autre appel.
+    // État d'une connexion sans rien lire : 1 requête arrivée, 0 en attente, -1 fermée ou en erreur.
     static int etat(int fd) {
         char b;
         errno = 0;

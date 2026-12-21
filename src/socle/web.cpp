@@ -143,10 +143,10 @@ void Web::demarrer(uint16_t port) {
         }
         // Toute autre adresse : l'application (elle gère sa navigation elle-même).
         if (app_) {
-            // 0.25.2 : la page (60 Ko et plus) n'est renvoyée que si elle a changé. Le navigateur la garde et
+            // La page (60 Ko et plus) n'est renvoyée que si elle a changé. Le navigateur la garde et
             // redemande avec son étiquette : même version, réponse 304 de quelques octets au lieu de la page entière,
             // qui occupait la boucle du module (et le bus du spa) plusieurs secondes à chaque ouverture.
-            // 0.25.6 : l'étiquette porte aussi une empreinte du contenu, et le 304 part sans Content-Type ni
+            // L'étiquette porte aussi une empreinte du contenu, et le 304 part sans Content-Type ni
             // Content-Length (WebServer y mettait text/plain et 0 : Safari met à jour les en-têtes de sa copie avec
             // ceux du 304, et pouvait afficher une page vide).
             char etiquette[40];
@@ -173,7 +173,6 @@ void Web::demarrer(uint16_t port) {
 
 void Web::boucle() {
     if (!serveur_ || arrete_) return;
-    // 0.25.9 : la file de connexions revient, corrigée (aucune connexion qui a une requête n'est évincée, 8 places).
     if (serveur_->trierClients()) serveur_->handleClient();
     if (millis() - verifieMs_ >= 10000) verifierEcoute();
 }

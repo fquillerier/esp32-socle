@@ -27,7 +27,7 @@ namespace socle {
 
 static const uint32_t TOUS_LES_MS = 900000UL;  // 15 min
 static const uint8_t REDEMARRER_APRES = 2;     // échecs de suite
-// 0.25.5 : après un échec du contrôle HTTP, nouvel essai toutes les 2 min (au lieu de 15) et redémarrage au 3e échec :
+// Après un échec du contrôle HTTP, nouvel essai toutes les 2 min (au lieu de 15) et redémarrage au 3e échec :
 // une page figée est traitée en 5 min environ au lieu de 30.
 static const uint32_t HTTP_REESSAI_MS = 120000UL;
 static const uint8_t HTTP_REDEMARRER_APRES = 3;

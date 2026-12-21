@@ -3,7 +3,6 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
-#include <mdns.h>
 #include <string.h>
 
 #include "json.h"
@@ -76,6 +75,21 @@ void Reseau::portail(bool ouvrir) {
     }
 }
 
+void Reseau::lancerMdns(uint32_t maintenant) {
+    const Identite& id = noyau().identite();
+    mdnsMs_ = maintenant;
+    MDNS.end();
+    bool b = MDNS.begin(id.hote());
+    bool a = b && MDNS.addService("http", "tcp", 80);
+    if (!a && !mdnsEchec_)  // une seule ligne tant que l'échec dure ; nouvel essai chaque minute
+        noyau().journal('E', "mDNS : %s.local non annoncé (begin %s, addService %s)", id.hote(), b ? "OK" : "refusé",
+                        a ? "OK" : "refusé");
+    else if (a && mdnsEchec_)
+        noyau().journal('S', "mDNS : %s.local annoncé", id.hote());
+    mdnsOk_ = a;
+    mdnsEchec_ = !a;
+}
+
 void Reseau::boucle() {
     uint32_t maintenant = millis();
     if (portailOuvert_) {
@@ -96,17 +110,7 @@ void Reseau::boucle() {
         const Identite& id = noyau().identite();
         // 0.24.1 : à chaque reconnexion, mDNS et serveur web repartent de zéro. Avant, MDNS.begin() sans end() et
         // un serveur gardé depuis le portail pouvaient laisser la page injoignable depuis le réseau.
-        MDNS.end();
-        if (MDNS.begin(id.hote())) {
-            MDNS.addService("http", "tcp", 80);
-            if (strcmp(id.hote(), id.nom) != 0) {  // l'ancien nom répond aussi, à la même adresse
-                mdns_ip_addr_t a = {};
-                a.addr.type = ESP_IPADDR_TYPE_V4;
-                a.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
-                mdns_delegate_hostname_remove(id.nom);
-                mdns_delegate_hostname_add(id.nom, &a);
-            }
-        }
+        lancerMdns(maintenant);
         if (!web().demarre())
             web().demarrer();
         else
@@ -121,6 +125,8 @@ void Reseau::boucle() {
         noyau().journal('E', "Wi-Fi perdu, reconnexion");
     }
     etaitConnecte_ = c;
+    // mDNS refusé → nouvel essai chaque minute tant que le Wi-Fi tient.
+    if (c && !mdnsOk_ && maintenant - mdnsMs_ > 60000UL) lancerMdns(maintenant);
     // Réseau introuvable depuis un moment, hors changement en cours : on rouvre le portail.
     if (!c && !portailOuvert_ && !travail_ && essaiMs_ &&
         maintenant - essaiMs_ > (g_wm.getWiFiIsSaved() ? PORTAIL_APRES_ENREGISTRE_MS : PORTAIL_APRES_MS))
