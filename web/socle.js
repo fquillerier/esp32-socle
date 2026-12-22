@@ -163,7 +163,17 @@ window.addEventListener("click", e => {
   e.preventDefault(); e.stopPropagation(); connexion(t);
 }, true);
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo); });
+// Retour au premier plan (icône de l'écran d'accueil, onglet repris) : on relit tout de suite le module, et
+// l'appareil relit son état par SOCLE.surReprise(fn), au lieu d'attendre le prochain tour (jusqu'à 10 s).
+SOCLE.reprises = [];
+SOCLE.surReprise = (fn) => SOCLE.reprises.push(fn);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo);
+  SOCLE.horsDepuis = 0;  // le délai du bandeau repart du retour au premier plan
+  chargerModule();
+  SOCLE.reprises.forEach((fn) => { try { fn(); } catch (e) {} });
+});
 
 // ---------- thème
 function appliquerTheme() {
@@ -220,6 +230,11 @@ function afficherModule() {
   const m = SOCLE.module;
   $("dot").style.background = SOCLE.enLigne ? "var(--good,#1f8a4c)" : "var(--muted)";
   $("conn").textContent = SOCLE.enLigne ? "En ligne" : "Hors ligne";
+  // Hors ligne depuis 30 s, page visible : bandeau. Pas de rechargement automatique, qui remplacerait une page
+  // encore capable de se rétablir par l'écran d'erreur d'iOS si le module est vraiment injoignable.
+  if (SOCLE.enLigne || document.hidden) SOCLE.horsDepuis = 0;
+  else if (!SOCLE.horsDepuis) SOCLE.horsDepuis = Date.now();
+  $("horsLigne").classList.toggle("show", !!SOCLE.horsDepuis && Date.now() - SOCLE.horsDepuis > 30000);
   const d = new Date(); $("clk").textContent = SOCLE.enLigne ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "--:--";
   if (!m) return;
   $("title").textContent = m.titre; document.title = m.titre;
