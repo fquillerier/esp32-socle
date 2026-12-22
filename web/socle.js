@@ -76,7 +76,30 @@ function courbe(series, o) {
   if (rien && o.vide) g += '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" font-size="13" fill="var(--muted)">' + esc(o.vide) + "</text>";
   return g + "</svg>";
 }
-function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("v"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("v"), 2400); }
+// Message bref, affiché selon sa longueur (3 à 9 s). action (facultatif) : {texte, faire, duree} ajoute un bouton.
+function toast(m, action) {
+  const t = $("toast"), fermer = () => { t.classList.remove("v", "act"); const b = t.querySelector("button"); if (b) b.remove(); };
+  t.textContent = m; t.classList.toggle("act", !!action);
+  if (action) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = action.texte;
+    b.onclick = () => { fermer(); action.faire(); };
+    t.append(b);
+  }
+  t.classList.add("v"); clearTimeout(t._h);
+  t._h = setTimeout(fermer, action ? action.duree || 8000 : Math.min(9000, Math.max(3000, 1500 + 60 * String(m).length)));
+}
+// Fenêtres du socle (connexion, confirmation) : le reste de la page est inactif, le focus entre dans la fenêtre et
+// revient ensuite où il était.
+function ouvrirFenetre(ov, cible) {
+  if (!ov.classList.contains("v")) ov._retour = document.activeElement;
+  ov.classList.add("v"); $("main").inert = true; setTimeout(() => cible.focus(), 50);
+}
+function fermerFenetre(ov) {
+  if (!ov.classList.contains("v")) return;
+  ov.classList.remove("v"); $("main").inert = !!document.querySelector(".cxov.v");
+  const r = ov._retour; ov._retour = null;
+  if (r && r !== document.body && r.isConnected) r.focus({preventScroll: true});
+}
 
 const SOCLE = {
   demo: /[?&]demo\b/.test(location.search),
@@ -100,8 +123,31 @@ async function api(chemin, opt) {
   const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const delai = ctl ? setTimeout(() => ctl.abort(), o.body ? 60000 : 10000) : 0;
   if (ctl && !o.signal) o.signal = ctl.signal;
-  try { return await lireReponse(await fetch(chemin, o), o); } finally { clearTimeout(delai); }
+  let r;
+  try { r = await fetch(chemin, o); SOCLE.liaison(true); return await lireReponse(r, o); }
+  catch (e) { if (!r) SOCLE.liaison(false); throw e; }
+  finally { clearTimeout(delai); }
 }
+// Liaison avec le module, d'après chaque requête (l'appareil appelle aussi SOCLE.liaison pour les siennes). Sans
+// réponse depuis 8 s : les vues qui commandent l'appareil (vuesCommande) sont grisées et leurs boutons ne partent plus.
+SOCLE.vuesCommande = ["home"];
+SOCLE.injoignable = false;
+SOCLE.luA = 0;                 // dernière réponse du module
+SOCLE.essaisDepuis = Date.now();  // ouverture de la page ou retour au premier plan : le délai repart de là
+SOCLE.liaison = ok => {
+  if (ok) SOCLE.luA = Date.now();
+  const inj = !ok && (SOCLE.injoignable || Date.now() - Math.max(SOCLE.luA, SOCLE.essaisDepuis) > 8000);
+  if (inj === SOCLE.injoignable) return;
+  SOCLE.injoignable = inj; SOCLE.enLigne = !inj;
+  SOCLE.vuesCommande.forEach(v => $("v-" + v).classList.toggle("fige", inj));
+  afficherModule();
+};
+window.addEventListener("click", e => {
+  if (!SOCLE.injoignable) return;
+  const t = e.target.closest("button,input,select");
+  if (!t || !t.closest(".view.fige") || t.closest("[data-go]")) return;
+  e.preventDefault(); e.stopPropagation(); toast("Module injoignable : commande non envoyée");
+}, true);
 async function lireReponse(r, o) {
   // Session absente ou expirée : lecture seule. La connexion ne s'ouvre que pour une action (jamais pour une lecture
   // de fond, qui viderait le champ pendant la saisie), et jamais si elle est déjà ouverte.
@@ -133,9 +179,9 @@ let CX_REPRISE = null;
 function connexion(reprise) {
   CX_REPRISE = reprise || null;
   $("cx-err").textContent = ""; $("cx-mdp").value = "";
-  $("cx-ov").classList.add("v"); setTimeout(() => $("cx-mdp").focus(), 50);
+  ouvrirFenetre($("cx-ov"), $("cx-mdp"));
 }
-function fermerConnexion() { $("cx-ov").classList.remove("v"); CX_REPRISE = null; }
+function fermerConnexion() { fermerFenetre($("cx-ov")); CX_REPRISE = null; }
 $("cx-btn").onclick = () => connexion();
 $("cx-non").onclick = fermerConnexion;
 $("cx-ov").addEventListener("click", e => { if (e.target === $("cx-ov")) fermerConnexion(); });
@@ -148,7 +194,7 @@ $("cx-form").onsubmit = async e => {
     if (SOCLE.demo) { r = m === "demo1234" ? {ok: true} : {ok: false, error: "mot de passe incorrect (démo : demo1234)"}; if (r.ok) SOCLE._d.cx = true; }
     else r = await api("/api/connexion?mdp=" + encodeURIComponent(m), {method: "POST"});
     if (r.ok === false) { $("cx-err").textContent = r.error[0].toUpperCase() + r.error.slice(1) + "."; return; }
-    SOCLE.connecte = true; const k = CX_REPRISE; $("cx-ov").classList.remove("v"); CX_REPRISE = null;
+    SOCLE.connecte = true; const k = CX_REPRISE; fermerConnexion();
     majVerrou(); await chargerModule(); toast("Connecté pour 10 jours");
     if (k) k.click();
   } catch (x) { $("cx-err").textContent = "Module injoignable."; }
@@ -163,7 +209,18 @@ window.addEventListener("click", e => {
   e.preventDefault(); e.stopPropagation(); connexion(t);
 }, true);
 
-document.addEventListener("visibilitychange", () => { if (!document.hidden && SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo); });
+// Retour au premier plan (icône de l'écran d'accueil, onglet repris) : on relit tout de suite le module, et
+// l'appareil relit son état par SOCLE.surReprise(fn), au lieu d'attendre le prochain tour (jusqu'à 10 s).
+SOCLE.reprises = [];
+SOCLE.surReprise = (fn) => SOCLE.reprises.push(fn);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  if (SOCLE.vue === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo);
+  SOCLE.horsDepuis = 0;  // le délai du bandeau repart du retour au premier plan
+  SOCLE.essaisDepuis = Date.now();
+  chargerModule();
+  SOCLE.reprises.forEach((fn) => { try { fn(); } catch (e) {} });
+});
 
 // ---------- thème
 function appliquerTheme() {
@@ -183,7 +240,11 @@ function show(v) {
   if (!$("v-" + v)) v = "home";
   SOCLE.vue = v;
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
-  document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("act", a.dataset.tab === (SOCLE.onglets[v] || "home")));
+  document.querySelectorAll(".tabs a").forEach(a => {
+    const act = a.dataset.tab === (SOCLE.onglets[v] || "home");
+    a.classList.toggle("act", act);
+    if (act) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
   scrollTo(0, 0);
   if (v === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo);
   const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: () => { afficherModule(); chargerJournalMini(); }, appli: chargerMeteo}[v];
@@ -196,7 +257,7 @@ $("rfBtn").onclick = () => location.reload();
 
 // ---------- état du module (en-tête, menu Plus, État du module)
 async function chargerModule() {
-  try { SOCLE.module = await api("/api/module"); SOCLE.enLigne = true; } catch (e) { SOCLE.enLigne = false; }
+  try { SOCLE.module = await api("/api/module"); SOCLE.enLigne = true; } catch (e) { if (!SOCLE.luA || SOCLE.injoignable) SOCLE.enLigne = false; }
   // Une page restée ouverte (onglet en mémoire) garde l'ancien code après une mise à jour : dès que le module
   // annonce une autre version que celle vue à l'ouverture, la page se recharge (une fois par version).
   const v = SOCLE.module && !SOCLE.demo ? SOCLE.module.version : null;
@@ -220,6 +281,16 @@ function afficherModule() {
   const m = SOCLE.module;
   $("dot").style.background = SOCLE.enLigne ? "var(--good,#1f8a4c)" : "var(--muted)";
   $("conn").textContent = SOCLE.enLigne ? "En ligne" : "Hors ligne";
+  // Module injoignable : bandeau avec l'heure des valeurs, puis, après 30 s page visible, quoi faire. Pas de rechargement automatique, qui remplacerait une page
+  // encore capable de se rétablir par l'écran d'erreur d'iOS si le module est vraiment injoignable.
+  if (SOCLE.enLigne || document.hidden) SOCLE.horsDepuis = 0;
+  else if (!SOCLE.horsDepuis) SOCLE.horsDepuis = Date.now();
+  const lu = SOCLE.luA ? new Date(SOCLE.luA) : null;
+  const txt = !SOCLE.injoignable ? "" : "Module injoignable." +
+    (lu ? " Valeurs de " + (lu.toDateString() === new Date().toDateString() ? pad(lu.getHours()) + ":" + pad(lu.getMinutes()) : heureTxt(SOCLE.luA / 1000)) + ", commandes en pause." : "") +
+    (SOCLE.horsDepuis && Date.now() - SOCLE.horsDepuis > 30000 ? " Touchez ⟳ pour recharger, ou fermez puis rouvrez l'appli depuis son icône." : "");
+  if ($("horsLigne").textContent !== txt) $("horsLigne").textContent = txt;
+  $("horsLigne").classList.toggle("show", !!txt);
   const d = new Date(); $("clk").textContent = SOCLE.enLigne ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "--:--";
   if (!m) return;
   $("title").textContent = m.titre; document.title = m.titre;
@@ -640,15 +711,51 @@ function demoApi(chemin, opt) {
 const CF = {el: null, ev: "click", ok: null};
 document.addEventListener("click", e => { if (!e.target.closest("#cf-ov")) { CF.el = e.target; CF.ev = "click"; } }, true);
 document.addEventListener("change", e => { CF.el = e.target; CF.ev = "change"; }, true);
+// SOCLE.demander(texte, oui) : la même boîte, qui appelle oui() sur « Confirmer ».
+SOCLE.demander = (msg, oui) => {
+  $("cf-txt").textContent = msg; ouvrirFenetre($("cf-ov"), $("cf-non"));
+  $("cf-non").onclick = () => fermerFenetre($("cf-ov"));
+  $("cf-form").onsubmit = e => { e.preventDefault(); fermerFenetre($("cf-ov")); oui(); };
+};
 window.confirm = function (msg) {
   if (CF.ok === msg) { CF.ok = null; return true; }
   const el = CF.el, ev = CF.ev;
-  $("cf-txt").textContent = msg; $("cf-ov").classList.add("v");
-  $("cf-non").onclick = () => $("cf-ov").classList.remove("v");
-  $("cf-form").onsubmit = e => { e.preventDefault(); $("cf-ov").classList.remove("v"); if (!el) return; CF.ok = msg;
-    if (ev === "click") el.click(); else el.dispatchEvent(new Event("change", {bubbles: true})); CF.ok = null; };
+  SOCLE.demander(msg, () => { if (!el) return; CF.ok = msg;
+    if (ev === "click") el.click(); else el.dispatchEvent(new Event("change", {bubbles: true})); CF.ok = null; });
   return false;
 };
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($("cx-ov").classList.contains("v")) fermerConnexion();
+  else if ($("cf-ov").classList.contains("v")) $("cf-non").click();
+});
+
+// ---------- clavier et lecteurs d'écran
+// Les liens sans adresse et les tuiles s'atteignent avec Tab et s'activent avec Entrée ou Espace ; les boutons de
+// choix disent lequel est choisi. L'appareil complète ces sélecteurs avant l'ajout de ses éléments.
+SOCLE.cliquables = "a:not([href]),[data-go]:not(button),[data-room],[data-ssid]";
+SOCLE.choix = ".seg button,.slot";
+function rendreAccessible(e) {
+  if (e.matches(SOCLE.cliquables) && !e.hasAttribute("tabindex")) {
+    e.tabIndex = 0;
+    if (!e.hasAttribute("role")) e.setAttribute("role", e.matches("[data-go],[data-tab],[data-room]") ? "link" : "button");
+  }
+  if (e.matches(SOCLE.choix)) e.setAttribute("aria-pressed", e.classList.contains("sel") || e.classList.contains("on"));
+}
+SOCLE.accessible = racine => { rendreAccessible(racine); racine.querySelectorAll(SOCLE.cliquables + "," + SOCLE.choix).forEach(rendreAccessible); };
+SOCLE.accessible(document.body);
+new MutationObserver(L => L.forEach(m => {
+  if (m.type === "attributes") rendreAccessible(m.target);
+  else m.addedNodes.forEach(n => { if (n.nodeType === 1) SOCLE.accessible(n); });
+})).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["class"]});
+document.addEventListener("keydown", e => {
+  if ((e.key !== "Enter" && e.key !== " ") || e.repeat || !e.target.matches(SOCLE.cliquables)) return;
+  e.preventDefault(); e.target.click();
+  // La vue a changé et l'élément n'est plus visible : le focus passe au retour de la nouvelle vue, sinon à l'onglet.
+  if (!e.target.getClientRects().length && document.activeElement === e.target || document.activeElement === document.body) {
+    const c = document.querySelector(".view.on .back") || document.querySelector(".tabs a.act"); if (c) c.focus();
+  }
+});
 
 // ---------- démarrage
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // retour arrière : page en mémoire
