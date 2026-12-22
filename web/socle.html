@@ -23,7 +23,7 @@
     <h1 id="title">{{TITRE}}</h1>
     <div class="conn"><span id="dot" class="dot"></span><span id="conn">Connexion…</span><button class="lecture" id="cx-btn" title="Se connecter"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Lecture seule</button><span class="spaclk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="clk">--:--</span></span><button class="rfb" id="rfBtn" aria-label="Actualiser" title="Actualiser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>
   </header>
-  <div class="banner" id="horsLigne">Toujours hors ligne : touchez ⟳ pour recharger, ou fermez puis rouvrez l'appli depuis son icône.</div>
+  <div class="banner" id="horsLigne" role="status"></div>
   <nav class="tabs" id="tabs" aria-label="Onglets">
   <a class="act" data-tab="home"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>Accueil</a>
   <a data-tab="hist"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M7 15l4-5 3 3 5-6"/></svg></span>Historique</a>
@@ -119,10 +119,10 @@
     <div class="phead"><a class="back" data-go="plus" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Home Assistant</h2><span class="cst" id="ha-st">—</span></div>
     <section class="card">
       <p class="small" style="margin:4px 0 10px">Facultatif. Le module envoie ses données à un serveur MQTT (par exemple Mosquitto dans votre Home Assistant) et y apparaît tout seul. Connexion chiffrée (TLS, port 8883) conseillée ; aucun port à ouvrir dans la box.</p>
-      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="mq-actif"><span></span></label></div>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="mq-actif" aria-label="Activer Home Assistant"><span></span></label></div>
       <label class="fld">Serveur<input type="text" id="mq-hote" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ex. mqtt.mondomaine.fr"></label>
       <label class="fld">Port<input type="number" id="mq-port" min="1" max="65535" placeholder="8883"></label>
-      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin:6px 0"><span>Connexion chiffrée (TLS)</span><label class="sw"><input type="checkbox" id="mq-tls"><span></span></label></div>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap;margin:6px 0"><span>Connexion chiffrée (TLS)</span><label class="sw"><input type="checkbox" id="mq-tls" aria-label="Connexion chiffrée (TLS)"><span></span></label></div>
       <label class="fld">Utilisateur<input type="text" id="mq-util" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label class="fld">Mot de passe<input type="password" id="mq-mdp" maxlength="64" autocomplete="new-password"></label>
       <button class="btn primary" id="mq-ok">Enregistrer</button>
@@ -159,7 +159,7 @@
     <section class="card">
       <div class="chead"><div class="label">Météo extérieure</div><span class="cst" id="me-st">—</span></div>
       <p class="small" style="margin:0 0 10px">Affichée sur l'accueil, lue par le téléphone chez Open-Meteo (gratuit, sans compte), comme sur le spa. Le module ne garde que la ville choisie, commune à tous les téléphones ; il ne fait aucune requête météo.</p>
-      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="me-actif"><span></span></label></div>
+      <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b style="font-weight:600">Activer</b><label class="sw"><input type="checkbox" id="me-actif" aria-label="Activer la météo extérieure"><span></span></label></div>
       <label class="fld">Ville<span class="row" style="flex-wrap:nowrap;gap:8px;margin:0"><input type="text" id="me-ville" maxlength="63" autocomplete="off" placeholder="ex. Meschers-sur-Gironde" style="flex:1"><button class="btn" id="me-cherche" style="margin:0;width:auto">Chercher</button></span></label>
       <div class="list" id="me-choix" style="margin:6px 0"></div>
       <div class="small" id="me-lieu"></div>
@@ -212,9 +212,9 @@
 
 
 <div id="toast" role="status"></div>
-<div class="cxov" id="cf-ov"><form class="cx" id="cf-form"><p id="cf-txt" style="margin:0 0 14px;white-space:pre-line;line-height:1.45"></p><div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="cf-non" style="margin:0">Annuler</button><button type="submit" class="btn primary" id="cf-ok" style="margin:0">Confirmer</button></div></form></div>
-<div class="cxov" id="cx-ov"><form class="cx" id="cx-form" autocomplete="on">
-  <h3>Connexion</h3>
+<div class="cxov" id="cf-ov" role="dialog" aria-modal="true" aria-labelledby="cf-txt"><form class="cx" id="cf-form"><p id="cf-txt" style="margin:0 0 14px;white-space:pre-line;line-height:1.45"></p><div class="row" style="justify-content:flex-end"><button type="button" class="btn" id="cf-non" style="margin:0">Annuler</button><button type="submit" class="btn primary" id="cf-ok" style="margin:0">Confirmer</button></div></form></div>
+<div class="cxov" id="cx-ov" role="dialog" aria-modal="true" aria-labelledby="cx-titre"><form class="cx" id="cx-form" autocomplete="on">
+  <h3 id="cx-titre">Connexion</h3>
   <p class="small" style="margin:0 0 10px">Pour modifier les réglages ou ouvrir les autres onglets. Cet appareil reste connecté tant qu'il sert au moins une fois tous les 10 jours.</p>
   <input type="text" name="username" value="admin" autocomplete="username" hidden>
   <label class="fld">Mot de passe<input type="password" id="cx-mdp" autocomplete="current-password" maxlength="32"></label>
