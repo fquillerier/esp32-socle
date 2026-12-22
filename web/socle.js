@@ -730,6 +730,40 @@ document.addEventListener("keydown", e => {
   else if ($("cf-ov").classList.contains("v")) $("cf-non").click();
 });
 
+// ---------- calendrier du mois (0.28.0) : en français, lundi en premier, quelle que soit la langue du navigateur.
+// SOCLE.calendrier(el, max) remplit el, d'aujourd'hui à max jours. el.value lit ou choisit le jour ("2026-12-24") et
+// affiche son mois ; un appui sur un jour envoie « change », comme une liste.
+SOCLE.jour = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+SOCLE.calendrier = (el, max) => {
+  let choisi = "", an, mois;
+  const dans = k => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + k); return SOCLE.jour(d); };
+  const dessiner = () => {
+    const min = dans(0), fin = dans(max), n = new Date(an, mois + 1, 0).getDate(), v = k => SOCLE.jour(new Date(an, mois, k, 12));
+    const fl = (s, nom, off) => '<button type="button" data-mois="' + s + '" aria-label="' + nom + '"' + (off ? " disabled" : "") + ">" + (s < 0 ? "‹" : "›") + "</button>";
+    let h = '<div class="calh">' + fl(-1, "Mois précédent", v(1) <= min) + '<b aria-live="polite">' +
+      new Date(an, mois, 1).toLocaleDateString("fr-FR", {month: "long", year: "numeric"}) + "</b>" + fl(1, "Mois suivant", v(n) >= fin) + '</div><div class="calg">' +
+      ["lu", "ma", "me", "je", "ve", "sa", "di"].map(x => '<span aria-hidden="true">' + x + "</span>").join("") + "<i></i>".repeat((new Date(an, mois, 1).getDay() + 6) % 7);
+    for (let k = 1; k <= n; k++) {
+      const j = v(k), sel = j === choisi;
+      h += '<button type="button" data-jour="' + j + '"' + (j < min || j > fin ? " disabled" : "") + ' class="' + (sel ? "sel" : "") + (j === min ? " auj" : "") + '" aria-pressed="' + sel +
+        '" aria-label="' + new Date(an, mois, k, 12).toLocaleDateString("fr-FR", {weekday: "long", day: "numeric", month: "long"}) + '">' + k + "</button>";
+    }
+    el.innerHTML = h + "</div>";
+  };
+  Object.defineProperty(el, "value", {configurable: true, get: () => choisi, set: v => {
+    choisi = v || ""; const p = (choisi || dans(0)).split("-"); an = +p[0]; mois = p[1] - 1; dessiner();
+  }});
+  el.classList.add("cal"); el.setAttribute("role", "group");
+  el.onclick = e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.mois) {
+      const d = new Date(an, mois + +b.dataset.mois, 1); an = d.getFullYear(); mois = d.getMonth(); dessiner();
+      (el.querySelector('[data-mois="' + b.dataset.mois + '"]:not(:disabled)') || el.querySelector("[data-mois]:not(:disabled)")).focus();
+    } else { el.value = b.dataset.jour; el.querySelector(".sel").focus(); el.dispatchEvent(new Event("change", {bubbles: true})); }
+  };
+  el.value = "";
+};
+
 // ---------- clavier et lecteurs d'écran
 // Les liens sans adresse et les tuiles s'atteignent avec Tab et s'activent avec Entrée ou Espace ; les boutons de
 // choix disent lequel est choisi. L'appareil complète ces sélecteurs avant l'ajout de ses éléments.
