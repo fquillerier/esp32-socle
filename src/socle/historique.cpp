@@ -66,7 +66,7 @@ bool Historique::ecrire() {
 
 void Historique::parcourir(uint32_t depuis, const std::function<void(const uint8_t*)>& f) {
     if (!s_) return;
-    // 0.28.1 : lecture par paquets. Chaque lire() rouvre le fichier (environ 20 ms sur le spa) : un par relevé bloquait
+    // 0.28.2 : lecture par paquets. Chaque lire() rouvre le fichier (environ 20 ms sur le spa) : un par relevé bloquait
     // le module 2 à 7 s pour 300 relevés.
     uint8_t e[512];
     const uint32_t parPaquet = sizeof(e) / taille_;

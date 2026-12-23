@@ -221,7 +221,7 @@ int main() {
         CHECK(h3.ouvrir(&mem, sizeof(E), 10, 2) && h3.nombre() == 0, "format changé : effacé");
     }
 
-    // Historique : lecture par paquets (0.28.1), fichier plein et tête au milieu
+    // Historique : lecture par paquets (0.28.2), fichier plein et tête au milieu
     {
         struct Compte : Stockage {
             std::string d;

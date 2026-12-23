@@ -426,7 +426,7 @@ void Web::Flux::fin() {
 bool Web::ecrire(const char* d, size_t n) {
     if (!serveur_) return false;
     WiFiClient c = serveur_->client();
-    // 0.28.1 : adresse lue avant l'envoi et vérifiée (remoteIP() renvoie n'importe quoi si la connexion est fermée).
+    // 0.28.2 : adresse lue avant l'envoi et vérifiée (remoteIP() renvoie n'importe quoi si la connexion est fermée).
     struct sockaddr_in a = {};
     socklen_t la = sizeof(a);
     bool connue = lwip_getpeername(c.fd(), (struct sockaddr*)&a, &la) == 0;
