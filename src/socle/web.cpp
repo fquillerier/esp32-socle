@@ -426,6 +426,10 @@ void Web::Flux::fin() {
 bool Web::ecrire(const char* d, size_t n) {
     if (!serveur_) return false;
     WiFiClient c = serveur_->client();
+    // 0.28.1 : adresse lue avant l'envoi et vérifiée (remoteIP() renvoie n'importe quoi si la connexion est fermée).
+    struct sockaddr_in a = {};
+    socklen_t la = sizeof(a);
+    bool connue = lwip_getpeername(c.fd(), (struct sockaddr*)&a, &la) == 0;
     size_t fait = 0;
     while (fait < n) {
         if (!c.connected()) return false;
@@ -434,7 +438,8 @@ bool Web::ecrire(const char* d, size_t n) {
         fait += w;
         if (w < k) {  // l'appareil ne lit plus depuis 10 s : on abandonne la réponse
             noyau().journal('W', "Envoi abandonné : %s ne lit plus la réponse (%s, %u/%u octets)",
-                            c.remoteIP().toString().c_str(), serveur_->uri().c_str(), (unsigned)fait, (unsigned)n);
+                            connue ? IPAddress(a.sin_addr.s_addr).toString().c_str() : "appareil déconnecté",
+                            serveur_->uri().c_str(), (unsigned)fait, (unsigned)n);
             // shutdown, pas stop() : c est une copie, stop() ne fermerait pas la connexion du serveur.
             lwip_shutdown(c.fd(), SHUT_RDWR);
             return false;
