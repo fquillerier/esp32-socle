@@ -2,6 +2,7 @@
 
 #include <WiFi.h>
 
+#include "automate.h"
 #include "https.h"
 #include "json.h"
 #include "maj.h"
@@ -55,20 +56,44 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         noyau().reglagesSocle().putString("titre", t);
         w.ok();
     });
+    // Durée des étapes de la boucle (dépannage).
+    w.route("/api/boucle", HTTP_GET, [&w] {
+        Automate& a = automate();
+        std::string j = "{\"tours\":" + std::to_string(a.tours()) + ",\"etapes\":[";
+        for (size_t i = 0; i < a.nombre(); i++) {
+            const Automate::Etape& e = a.etape(i);
+            j += (i ? ",{\"nom\":" : "{\"nom\":") + jsonTexte(e.nom) + ",\"max_ms\":" + std::to_string(e.maxMs) +
+                 ",\"lentes\":" + std::to_string(e.lentes) + "}";
+        }
+        w.json(j + "]}");
+    });
     maj().demarrer(versionMin);
     mqtt().demarrer();
     meteo().demarrer();
     sauvegarde().demarrer();
     reseau().demarrer();
+
+    Automate& a = automate();
+    a.quandEtape(etapeEnCours);
+    a.quandLente([](const Automate::Etape& e, uint32_t ms, const char* detail) {
+        noyau().journal('W', "Boucle : étape « %s » longue, %lu,%lu s%s%s", e.nom, (unsigned long)(ms / 1000),
+                        (unsigned long)(ms % 1000 / 100), detail[0] ? " · " : "", detail);
+    });
+    a.ajouter("tâches planifiées", [] { noyau().boucle(); });
+    a.ajouter("réseau", [] { reseau().boucle(); });
+    a.ajouter("page web", [] { web().boucle(); });
+    a.ajouter("mise à jour", [] { maj().boucle(); });
+    a.ajouter("MQTT", [] { mqtt().boucle(); });
+    a.ajouter("surveillance", [] { surveillance().boucle(); });
+}
+
+void etape(const char* nom, std::function<void()> travail, uint32_t periodeMs) {
+    if (!automate().ajouter(nom, travail, periodeMs)) noyau().journal('E', "trop d'étapes dans la boucle (%s)", nom);
 }
 
 void boucle() {
-    noyau().boucle();
-    reseau().boucle();
-    web().boucle();
-    maj().boucle();
-    mqtt().boucle();
-    surveillance().boucle();
+    automate().tour();
+    noyau().vivant();  // un tour complet, et lui seul, réarme le chien de garde
 }
 
 }  // namespace socle

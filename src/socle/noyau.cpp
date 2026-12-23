@@ -10,6 +10,8 @@
 #include <sys/time.h>
 #include <time.h>
 
+#include "automate.h"
+
 namespace socle {
 
 // Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour).
@@ -26,12 +28,18 @@ static char g_raisonLue[64];
 
 static const uint32_t HEURE_VALIDE = 1700000000UL;  // avant : heure pas encore reçue d'Internet
 static const uint32_t CHIEN_DE_GARDE_S = 30;
+static const uint32_t CHIEN_DE_GARDE_DEMARRAGE_S = 180;    // pendant setup(), avant le premier tour de boucle
 static const uint32_t JOURNAL_FLASH_MS = 600000UL;         // copie en flash toutes les 10 min si changement
 static const uint32_t JOURNAL_FLASH_ERREUR_MS = 300000UL;  // 5 min après une erreur
 static const size_t JOURNAL_FLASH_LIGNES = 3900 / sizeof(LigneJournal);  // une entrée NVS : moins de 4000 octets
 
 static Noyau g_noyau;
 Noyau& noyau() { return g_noyau; }
+
+Automate& automate() {
+    static Automate a([]() -> uint32_t { return millis(); });
+    return a;
+}
 
 static const char* texteRaison(esp_reset_reason_t r) {
     switch (r) {
@@ -67,6 +75,7 @@ void Noyau::verrouJournal(bool prendre) {
 }
 
 void Noyau::demarrer(const Identite& id) {
+    conserverTrace();
     if (!g_verrouJournal) g_verrouJournal = xSemaphoreCreateMutex();
     id_ = id;
     Serial.begin(115200);
@@ -94,10 +103,11 @@ void Noyau::demarrer(const Identite& id) {
     tzset();
     configTzTime(SOCLE_FUSEAU, "pool.ntp.org", "time.google.com");
 
-    // Le chien de garde surveille la boucle à partir de son premier tour, pas pendant setup() : un démarrage
-    // long (migration d'un fichier, première écriture de l'historique) le déclenchait avant la fin, en boucle
-    // (démarrage n°61 du 17/12, 30 s après l'installation de la 1.9.3 : historique perdu).
-    esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
+    // Pendant setup(), le délai est large : un démarrage long (migration d'un fichier, première écriture de
+    // l'historique) déclenchait le chien de garde à 30 s, en boucle (démarrage n°61 du 17/12 : historique perdu).
+    // 0.29.0 : 3 min au lieu d'aucune surveillance, un démarrage figé ne reste plus figé. 30 s dès le premier tour.
+    esp_task_wdt_init(CHIEN_DE_GARDE_DEMARRAGE_S, true);
+    esp_task_wdt_add(NULL);
 
     journal('S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_, id_.nom, id_.version);
 }
@@ -105,11 +115,11 @@ void Noyau::demarrer(const Identite& id) {
 void Noyau::boucle() {
     if (!surveille_) {
         surveille_ = true;
-        esp_task_wdt_add(NULL);
+        esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
+        esp_task_wdt_reset();
         uint32_t duree = millis();
         if (duree > 20000UL) journal('W', "Démarrage long : %lu s avant le premier tour de boucle", duree / 1000);
     }
-    esp_task_wdt_reset();
     uint32_t maintenant = millis();
     for (size_t i = 0; i < ntaches_; i++) {
         Planifiee& p = taches_[i];
@@ -139,6 +149,8 @@ void Noyau::boucle() {
         esp_restart();
     }
 }
+
+void Noyau::vivant() { esp_task_wdt_reset(); }
 
 void Noyau::journal(char type, const char* fmt, ...) {
     char texte[JOURNAL_LONGUEUR + 16];

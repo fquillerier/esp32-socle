@@ -15,6 +15,11 @@ namespace socle {
 // Ce que fait le module en ce moment (connexion chiffrée, requête web…), gardé avec la mémoire libre dans une
 // zone qui survit à un plantage : le journal le donne au démarrage suivant. Texte court, copié.
 void activite(const char* texte);
+// Étape en cours de la boucle principale (automate.h), dans la même zone : après un chien de garde, le journal dit
+// laquelle ne rendait pas la main. Texte vide : entre deux tours.
+void etapeEnCours(const char* nom);
+// Garde la trace du démarrage précédent avant que celui-ci n'écrive la sienne : tout premier appel de demarrer().
+void conserverTrace();
 
 struct Identite {
     const char* nom;         // nom réseau : "lvi" donne http://lvi.local
@@ -41,6 +46,9 @@ class Noyau {
 
     void demarrer(const Identite& id);
     void boucle();
+    // Réarme le chien de garde : à la fin d'un tour complet de la boucle (socle.cpp), et pendant la réception d'un
+    // fichier de mise à jour tant qu'elle avance (web.cpp). Nulle part ailleurs.
+    void vivant();
     const Identite& identite() const { return id_; }
 
     // Journal (voir journal.h pour les types de ligne). printf : journal('S', "Wi-Fi : %s", ssid).
