@@ -107,12 +107,13 @@ void etapeEnCours(const char* nom) { strlcpy(g_trace.etape, nom, sizeof(g_trace.
 
 // Réservation de mémoire refusée (n'importe quelle tâche) : notée ici, écrite au journal par la boucle.
 static volatile uint32_t g_refusTaille = 0, g_refusNombre = 0;
-static char g_refusActivite[40];
+static char g_refusActivite[40], g_refusTache[configMAX_TASK_NAME_LEN];
 static void refus(size_t taille, uint32_t, const char*) {
     if (!g_refusNombre++) {
         g_refusTaille = taille;
         memcpy(g_refusActivite, g_trace.activite, sizeof(g_refusActivite));
         g_refusActivite[sizeof(g_refusActivite) - 1] = 0;
+        strlcpy(g_refusTache, pcTaskGetName(nullptr), sizeof(g_refusTache));
     }
 }
 
@@ -277,8 +278,8 @@ void Surveillance::boucle() {
             journalPiles(true);
         }
         if (g_refusNombre) {
-            noyau().journal('E', "Mémoire : %u réservation(s) refusée(s), la première de %u octets (%s)",
-                            (unsigned)g_refusNombre, (unsigned)g_refusTaille,
+            noyau().journal('E', "Mémoire : %u réservation(s) refusée(s), la première de %u octets (tâche %s, %s)",
+                            (unsigned)g_refusNombre, (unsigned)g_refusTaille, g_refusTache,
                             g_refusActivite[0] ? g_refusActivite : "boucle principale");
             g_refusNombre = 0;
         }
