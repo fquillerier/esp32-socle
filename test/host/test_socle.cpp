@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "socle/controle_box.h"
 #include "socle/historique.h"
 #include "socle/journal.h"
 #include "socle/json.h"
@@ -26,6 +27,27 @@ static int n = 0, ko = 0;
     } while (0)
 
 int main() {
+    // Contrôle de la box
+    {
+        ControleBox b;
+        for (int i = 0; i < 50; i++) CHECK(b.noter(false) == ControleBox::RIEN, "jamais répondu : rien");
+        CHECK(b.noter(true) == ControleBox::RIEN && b.arme() && b.echecs() == 0, "première réponse");
+        // Nuit du 23/12 : deux échecs de suite puis une réponse ne redémarrent plus.
+        CHECK(b.noter(false) == ControleBox::RIEN && b.noter(false) == ControleBox::RIEN, "deux échecs : rien");
+        CHECK(b.noter(true) == ControleBox::RIEN && b.echecs() == 0, "réponse : compteur à zéro");
+        int relances = 0, k = 0;
+        ControleBox::Action a = ControleBox::RIEN;
+        while (k < 100 && a != ControleBox::REDEMARRER) {
+            a = b.noter(false);
+            k++;
+            if (a == ControleBox::RELANCER_WIFI) {
+                relances++;
+                CHECK(k == 3, "relance au 3e échec : %d", k);
+            }
+        }
+        CHECK(k == 16 && relances == 1, "redémarrage au 16e échec : %d, %d relance(s)", k, relances);
+    }
+
     // Versions
     CHECK(compareVersions("1.10.2", "1.9.0") == 1, "1.10.2 > 1.9.0");
     CHECK(compareVersions("v0.13.1", "0.13.1") == 0, "v ignoré");
