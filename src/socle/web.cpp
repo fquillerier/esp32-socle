@@ -7,6 +7,7 @@
 
 #include <cstdarg>
 
+#include "automate.h"
 #include "icone.h"
 #include "journal.h"
 #include "json.h"
@@ -15,6 +16,10 @@
 #include "textes.h"
 
 namespace socle {
+
+static const uint32_t ENVOI_MAX_MS = 180000UL;   // réception d'un fichier de mise à jour
+static const uint32_t REPONSE_MAX_MS = 15000UL;  // envoi d'une réponse, toutes écritures comprises
+static uint32_t g_requeteMs = 0;                 // début de la requête en cours
 
 static Web g_web;
 Web& web() { return g_web; }
@@ -117,6 +122,8 @@ void Web::demarrer(uint16_t port) {
     for (size_t i = 0; i < nroutes_; i++) installer(routes_[i]);
     serveur_->onNotFound([this] {
         const String& u = serveur_->uri();
+        g_requeteMs = millis();
+        automate().detail(u.c_str());
         // Écran d'accueil (iPhone, Android) : manifeste et icône. Sans eux, iOS demande plusieurs icônes au
         // lancement et recevait chaque fois la page entière (50 Ko) : la page elle-même pouvait ne pas s'ouvrir.
         if (u == "/manifest.webmanifest") {
@@ -253,7 +260,23 @@ void Web::installer(const Route& r) {
             [this, e] {
                 HTTPUpload& u = serveur_->upload();
                 static bool permis = false;
-                if (u.status == UPLOAD_FILE_START) permis = connecte() && serveur_->hasHeader("X-Socle");
+                static uint32_t debut = 0;
+                // Le fichier entier (1,3 Mo) arrive pendant une seule étape de la boucle. Le chien de garde est réarmé
+                // à chaque bloc reçu, donc seulement tant que l'envoi avance, et l'envoi est borné : avant 0.29.0, un
+                // envoi de plus de 30 s redémarrait le module en plein transfert.
+                if (u.status == UPLOAD_FILE_START) {
+                    permis = connecte() && serveur_->hasHeader("X-Socle");
+                    debut = millis();
+                    automate().detail("envoi d'un fichier");
+                }
+                bool tropLong = millis() - debut > ENVOI_MAX_MS;
+                if (u.status != UPLOAD_FILE_ABORTED && (!permis || tropLong)) {
+                    if (permis) noyau().journal('E', "Envoi d'un fichier abandonné : plus de 3 min");
+                    // Connexion coupée : la lecture s'arrête, et UPLOAD_FILE_ABORTED suit.
+                    lwip_shutdown(serveur_->client().fd(), SHUT_RDWR);
+                    return;
+                }
+                noyau().vivant();
                 if (permis) e(u);
             });
         return;
@@ -270,7 +293,9 @@ void Web::installer(const Route& r) {
                 return;
             }
         }
+        g_requeteMs = millis();
         activite(serveur_->uri().c_str());
+        automate().detail(serveur_->uri().c_str());
         g();
         activite("");
     });
@@ -434,9 +459,12 @@ bool Web::ecrire(const char* d, size_t n) {
     while (fait < n) {
         if (!c.connected()) return false;
         size_t k = n - fait < 1436 ? n - fait : 1436;
-        size_t w = c.write((const uint8_t*)d + fait, k);
+        // 0.29.0 : borne aussi le total. Un appareil très lent, qui lit un peu toutes les quelques secondes, pouvait
+        // tenir la boucle au-delà du chien de garde (15 s + une dernière écriture de 10 s : sous les 30 s).
+        bool tropLong = millis() - g_requeteMs > REPONSE_MAX_MS;
+        size_t w = tropLong ? 0 : c.write((const uint8_t*)d + fait, k);
         fait += w;
-        if (w < k) {  // l'appareil ne lit plus depuis 10 s : on abandonne la réponse
+        if (w < k) {  // l'appareil ne lit plus (10 s) ou trop lentement (15 s) : on abandonne la réponse
             noyau().journal('W', "Envoi abandonné : %s ne lit plus la réponse (%s, %u/%u octets)",
                             connue ? IPAddress(a.sin_addr.s_addr).toString().c_str() : "appareil déconnecté",
                             serveur_->uri().c_str(), (unsigned)fait, (unsigned)n);

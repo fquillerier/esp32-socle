@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "socle/automate.h"
 #include "socle/controle_box.h"
 #include "socle/historique.h"
 #include "socle/journal.h"
@@ -26,7 +27,67 @@ static int n = 0, ko = 0;
         }                                      \
     } while (0)
 
+// Automate de la boucle : horloge simulée, avancée par les étapes elles-mêmes.
+static uint32_t g_ms = 0;
+static int g_lignes = 0;
+static uint32_t g_derniereMs = 0;
+static std::string g_etapes, g_detail;
+
+static void testAutomate(uint32_t depart) {
+    g_ms = depart;
+    g_lignes = 0;
+    g_etapes = "";
+    Automate a([]() -> uint32_t { return g_ms; });
+    a.quandEtape([](const char* n) { g_etapes += std::string(n) + ";"; });
+    a.quandLente([](const Automate::Etape&, uint32_t ms, const char* d) {
+        g_lignes++;
+        g_derniereMs = ms;
+        g_detail = d;
+    });
+    static uint32_t duree;
+    static int nb, nbPeriode;
+    duree = 1;
+    nb = nbPeriode = 0;
+    CHECK(a.ajouter("a",
+                    [&a] {
+                        nb++;
+                        g_ms += duree;
+                        a.detail("/api/x");
+                    }),
+          "ajout");
+    CHECK(a.ajouter("b", [] { nbPeriode++; }, 250), "ajout périodique");
+    CHECK(!a.ajouter("vide", nullptr), "étape vide refusée");
+    a.tour();
+    CHECK(g_etapes == "a;b;;", "ordre et fin de tour : %s", g_etapes.c_str());
+    for (int i = 0; i < 999; i++) a.tour();  // 1 s
+    CHECK(nb == 1000 && nbPeriode == 4 && a.tours() == 1000, "périodes : %d, %d", nb, nbPeriode);
+    CHECK(g_lignes == 0 && a.plusLongue()->maxMs == 1, "rien de lent");
+    duree = 499;
+    a.tour();
+    CHECK(g_lignes == 0, "sous le seuil");
+    duree = 600;
+    a.tour();
+    CHECK(g_lignes == 1 && g_derniereMs == 600 && g_detail == "/api/x", "étape lente notée : %s", g_detail.c_str());
+    for (int i = 0; i < 10; i++) a.tour();
+    CHECK(g_lignes == 1 && a.etape(0).lentes == 11, "pas répété, mais compté : %u", (unsigned)a.etape(0).lentes);
+    duree = 2000;
+    a.tour();
+    CHECK(g_lignes == 2, "nettement plus long : noté");
+    duree = 700;
+    g_ms += Automate::SILENCE_MS;
+    a.tour();
+    CHECK(g_lignes == 3, "noté de nouveau après 10 min");
+    CHECK(std::string(a.plusLongue()->nom) == "a" && a.plusLongue()->maxMs == 2000, "plus longue");
+    a.nouveauBilan();
+    CHECK(a.plusLongue()->maxMs == 0, "bilan remis à zéro");
+    while (a.nombre() < Automate::MAX_ETAPES) a.ajouter("c", [] {});
+    CHECK(!a.ajouter("trop", [] {}), "liste pleine refusée");
+}
+
 int main() {
+    testAutomate(0);
+    testAutomate(0xFFFFFF00u);  // compteur de millisecondes qui repasse par zéro (tous les 49 jours)
+
     // Contrôle de la box
     {
         ControleBox b;

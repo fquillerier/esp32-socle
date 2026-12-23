@@ -19,6 +19,7 @@
 #warning "lwIP sans bouclage : contrôle HTTP de la surveillance désactivé"
 #endif
 
+#include "automate.h"
 #include "controle_box.h"
 #include "https.h"
 #include "journal.h"
@@ -80,9 +81,11 @@ static bool lancerHttp() {
 struct Trace {
     uint32_t magie, tas, tasMin, bloc;
     char activite[40];
+    char etape[24];  // étape de la boucle en cours (0.29.0)
 };
 static RTC_NOINIT_ATTR Trace g_trace;
-static const uint32_t MAGIE_TRACE = 0x534f434c;
+static Trace g_avant;  // copie de la trace du démarrage précédent, prise avant que celui-ci n'écrive la sienne
+static const uint32_t MAGIE_TRACE = 0x534f434d;  // 0.29.0 : étape ajoutée
 
 void activite(const char* texte) {
     g_trace.magie = MAGIE_TRACE;
@@ -92,6 +95,16 @@ void activite(const char* texte) {
     strncpy(g_trace.activite, texte ? texte : "", sizeof(g_trace.activite) - 1);
     g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
 }
+
+void conserverTrace() {
+    g_avant = g_trace;
+    g_avant.activite[sizeof(g_avant.activite) - 1] = 0;
+    g_avant.etape[sizeof(g_avant.etape) - 1] = 0;
+    activite("");  // mémoire de ce démarrage-ci, au cas où il se figerait avant la première activité
+    etapeEnCours("démarrage");
+}
+
+void etapeEnCours(const char* nom) { strlcpy(g_trace.etape, nom, sizeof(g_trace.etape)); }
 
 // Réservation de mémoire refusée (n'importe quelle tâche) : notée ici, écrite au journal par la boucle.
 static volatile uint32_t g_refusTaille = 0, g_refusNombre = 0;
@@ -148,9 +161,8 @@ static void journalPiles(bool seulementSiBasse) {
 // activité et mémoire : la trace en mémoire RTC si elle a survécu (plantage, chien de garde), sinon le signe de vie.
 static void rapportDemarrage() {
     esp_reset_reason_t r = esp_reset_reason();
-    bool trace = g_trace.magie == MAGIE_TRACE && (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
+    bool trace = g_avant.magie == MAGIE_TRACE && (r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT ||
                                                   r == ESP_RST_WDT || r == ESP_RST_BROWNOUT);
-    g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
     Vie v{};
     bool vie = r != ESP_RST_SW && noyau().reglagesSocle().getBytes("vie", &v, sizeof(v)) == sizeof(v);
     // Redémarrage demandé : sa raison est dans la ligne « Démarrage n° ».
@@ -165,12 +177,15 @@ static void rapportDemarrage() {
         strftime(h, sizeof(h), "%d/%m %H:%M", &t);
         snprintf(quand, sizeof(quand), " vu le %s après %s ·", h, duree(v.marche_s).c_str());
     }
-    uint32_t tas = trace ? g_trace.tas : v.tas, tasMin = trace ? g_trace.tasMin : v.tasMin,
-             bloc = trace ? g_trace.bloc : v.bloc;
-    noyau().journal('W', "Imprévu :%s %s · mémoire %u Ko (min %u), bloc %u Ko · Wi-Fi %d dBm", quand,
-                    trace ? (g_trace.activite[0] ? g_trace.activite : "boucle principale") : "activité inconnue",
-                    tas / 1024, tasMin / 1024, bloc / 1024, vie ? (int)v.rssi : 0);
-    activite("démarrage");  // après la lecture de la trace
+    uint32_t tas = trace ? g_avant.tas : v.tas, tasMin = trace ? g_avant.tasMin : v.tasMin,
+             bloc = trace ? g_avant.bloc : v.bloc;
+    char quoi[72] = "activité inconnue";
+    if (trace)
+        snprintf(quoi, sizeof(quoi), "%s%s%s", g_avant.etape[0] ? g_avant.etape : "entre deux tours",
+                 g_avant.activite[0] ? ", " : "", g_avant.activite);
+    noyau().journal('W', "Imprévu :%s %s · mémoire %u Ko (min %u), bloc %u Ko · Wi-Fi %d dBm", quand, quoi, tas / 1024,
+                    tasMin / 1024, bloc / 1024, vie ? (int)v.rssi : 0);
+    activite("démarrage");
 }
 
 Surveillance& surveillance() {
@@ -250,6 +265,9 @@ void Surveillance::boucle() {
             noyau().journal('S', "Liaison avec la box : %u réponses sur %u essais", (unsigned)g_pingsRecus,
                             (unsigned)g_pingsEnvoyes);
         g_pingsRecus = g_pingsEnvoyes = 0;
+        if (const Automate::Etape* e = automate().plusLongue())
+            noyau().journal('S', "Boucle : étape la plus longue %u ms (%s)", (unsigned)e->maxMs, e->nom);
+        automate().nouveauBilan();
     }
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
