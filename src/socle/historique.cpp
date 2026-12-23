@@ -66,13 +66,22 @@ bool Historique::ecrire() {
 
 void Historique::parcourir(uint32_t depuis, const std::function<void(const uint8_t*)>& f) {
     if (!s_) return;
-    uint8_t e[TAILLE_MAX];
+    // 0.28.2 : lecture par paquets. Chaque lire() rouvre le fichier (environ 20 ms sur le spa) : un par relevé bloquait
+    // le module 2 à 7 s pour 300 relevés.
+    uint8_t e[512];
+    const uint32_t parPaquet = sizeof(e) / taille_;
     uint32_t debut = (tete_ + cap_ - nombre_) % cap_;
-    for (uint32_t k = 0; k < nombre_; k++) {
-        if (!s_->lire(sizeof(Entete) + (size_t)((debut + k) % cap_) * taille_, e, taille_)) continue;
-        uint32_t t;
-        memcpy(&t, e, 4);
-        if (t >= depuis) f(e);
+    for (uint32_t k = 0; k < nombre_;) {
+        uint32_t place = (debut + k) % cap_;
+        uint32_t n = nombre_ - k < parPaquet ? nombre_ - k : parPaquet;
+        if (n > cap_ - place) n = cap_ - place;  // fin du fichier : la suite est au début
+        k += n;
+        if (!s_->lire(sizeof(Entete) + (size_t)place * taille_, e, n * taille_)) continue;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t t;
+            memcpy(&t, e + i * taille_, 4);
+            if (t >= depuis) f(e + i * taille_);
+        }
     }
     for (size_t i = 0; i < nAttente_; i++) {
         uint32_t t;

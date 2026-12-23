@@ -221,6 +221,49 @@ int main() {
         CHECK(h3.ouvrir(&mem, sizeof(E), 10, 2) && h3.nombre() == 0, "format changé : effacé");
     }
 
+    // Historique : lecture par paquets (0.28.2), fichier plein et tête au milieu
+    {
+        struct Compte : Stockage {
+            std::string d;
+            int lectures = 0;
+            bool lire(size_t p, void* o, size_t k) override {
+                lectures++;
+                if (p + k > d.size()) return false;
+                memcpy(o, d.data() + p, k);
+                return true;
+            }
+            bool ecrire(size_t p, const void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(&d[p], o, k);
+                return true;
+            }
+            bool vider(size_t t) override {
+                d.assign(t, '\0');
+                return true;
+            }
+        } mem;
+        struct E {
+            uint32_t t, v;
+        };
+        Historique h;
+        h.ouvrir(&mem, sizeof(E), 300, 1);
+        for (uint32_t i = 1; i <= 450; i++) {
+            E e{i, i * 7};
+            h.ajouter(&e);
+        }
+        h.ecrire();
+        mem.lectures = 0;
+        uint32_t attendu = 151, faux = 0;
+        h.parcourir(0, [&](const uint8_t* r) {
+            E e;
+            memcpy(&e, r, sizeof(e));
+            if (e.t != attendu || e.v != attendu * 7) faux++;
+            attendu++;
+        });
+        CHECK(attendu == 451 && !faux, "300 relevés dans l'ordre : fin %u, %u faux", attendu - 1, faux);
+        CHECK(mem.lectures <= 6, "lecture par paquets : %d lectures", mem.lectures);
+    }
+
     // Historique : écriture qui échoue (rien n'avance, rien ne fuit)
     {
         struct Panne : Stockage {
