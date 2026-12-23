@@ -2,11 +2,13 @@
 // Surveillance (reprise du spa, 4.0.17, puis renforcée) : « le module tourne mais ne répond plus ».
 //  - Toutes les 15 min :
 //    · une connexion réseau libre (dans le module, rien n'est envoyé) ;
-//    · un ping vers la box, actif une fois qu'elle a répondu au moins une fois ; un ping impossible à lancer
-//      (mémoire) compte comme un échec ;
+//    · cinq pings vers la box, une réponse suffit ; actif une fois qu'elle a répondu au moins une fois. Aucune
+//      réponse (ou ping impossible à lancer) : nouvel essai toutes les 2 min, relance du Wi-Fi au 3e échec,
+//      redémarrage après environ 30 min sans une seule réponse (voir controle_box.h) ;
 //    · une vraie requête HTTP du module vers lui-même (/api/vie), depuis une tâche à part : le serveur web doit
 //      répondre en moins de 8 s.
-//    Deux échecs de suite (environ 30 min) : redémarrage, avec la raison dans le journal.
+//      Après un échec, nouvel essai toutes les 2 min, redémarrage au 3e.
+//    La raison d'un redémarrage est dans le journal.
 //  - Chaque minute : mémoire libre sous 16 Ko ou plus grand bloc sous 6 Ko, 3 min de suite : redémarrage.
 //  - Wi-Fi absent 30 min (et personne sur le point d'accès de réglage) : redémarrage.
 //  - Signe de vie toutes les 10 min en mémoire flash (heure, durée de fonctionnement, mémoire, Wi-Fi). Après un

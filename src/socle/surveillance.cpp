@@ -19,6 +19,7 @@
 #warning "lwIP sans bouclage : contrôle HTTP de la surveillance désactivé"
 #endif
 
+#include "controle_box.h"
 #include "https.h"
 #include "journal.h"
 #include "noyau.h"
@@ -26,13 +27,14 @@
 namespace socle {
 
 static const uint32_t TOUS_LES_MS = 900000UL;  // 15 min
-static const uint8_t REDEMARRER_APRES = 2;     // échecs de suite
+static const uint8_t PINGS = 5;                // par contrôle, un par seconde : une seule réponse suffit
 // Après un échec du contrôle HTTP, nouvel essai toutes les 2 min (au lieu de 15) et redémarrage au 3e échec :
 // une page figée est traitée en 5 min environ au lieu de 30.
 static const uint32_t HTTP_REESSAI_MS = 120000UL;
 static const uint8_t HTTP_REDEMARRER_APRES = 3;
 
 static volatile int g_reponses = 0;
+static uint32_t g_pingsRecus = 0, g_pingsEnvoyes = 0;  // depuis le dernier bilan : qualité de la liaison
 static volatile bool g_fini = true;
 static esp_ping_handle_t g_ping = nullptr;
 
@@ -195,7 +197,7 @@ static void lancerPing() {
     }
     esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
     IP_ADDR4(&cfg.target_addr, gw[0], gw[1], gw[2], gw[3]);
-    cfg.count = 1;
+    cfg.count = PINGS;
     cfg.timeout_ms = 2000;
     cfg.task_stack_size = 3072;
     esp_ping_callbacks_t cbs = {};
@@ -215,10 +217,11 @@ static void lancerPing() {
 void Surveillance::boucle() {
     static uint32_t dernier = 0;
     static bool premier = true;  // premier contrôle 1 min après le démarrage
-    static bool attente = false, arme = false;
-    static uint8_t echecs = 0, echecsConnexion = 0, echecsHttp = 0, memoireBasse = 0;
+    static bool attente = false;
+    static ControleBox box;
+    static uint8_t echecsConnexion = 0, echecsHttp = 0, memoireBasse = 0;
     static bool debut = true, attenteHttp = false;
-    static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0, attenteHttpMs = 0;
+    static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0, attenteHttpMs = 0, pingMs = 0;
     uint32_t maintenant = millis();
     if (debut) {
         debut = false;
@@ -243,6 +246,10 @@ void Surveillance::boucle() {
             'S', "Bilan : %s de fonctionnement, mémoire %u Ko (minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
             duree(maintenant / 1000).c_str(), ESP.getFreeHeap() / 1024, esp_get_minimum_free_heap_size() / 1024,
             ESP.getMaxAllocHeap() / 1024, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0);
+        if (g_pingsEnvoyes)
+            noyau().journal('S', "Liaison avec la box : %u réponses sur %u essais", (unsigned)g_pingsRecus,
+                            (unsigned)g_pingsEnvoyes);
+        g_pingsRecus = g_pingsEnvoyes = 0;
     }
     if (maintenant - memoireMs >= 60000UL) {
         memoireMs = maintenant;
@@ -277,8 +284,7 @@ void Surveillance::boucle() {
         }
     }
     if (WiFi.status() != WL_CONNECTED) {
-        attente = false;
-        echecs = 0;
+        attente = false;  // les échecs du contrôle de la box restent comptés : la relance du Wi-Fi passe par ici
         // Le réseau rouvre le point d'accès de réglage ; s'il ne revient pas en 30 min et que personne n'est en
         // train de régler, on redémarre (certaines pertes ne se rattrapent qu'ainsi).
         if (!sansWifiMs) sansWifiMs = maintenant;
@@ -307,20 +313,37 @@ void Surveillance::boucle() {
     }
     if (attente && g_fini) {
         attente = false;
-        if (g_reponses > 0) {
-            if (!arme)
+        int recus = g_reponses;
+        g_pingsRecus += recus;
+        g_pingsEnvoyes += PINGS;
+        bool premiere = !box.arme();
+        uint8_t avant = box.echecs();
+        ControleBox::Action action = box.noter(recus > 0);
+        if (recus > 0) {
+            if (premiere)
                 noyau().journal('S', "Contrôle réseau : la box %s répond", WiFi.gatewayIP().toString().c_str());
-            else if (echecs)
-                noyau().journal('S', "Contrôle réseau : la box répond de nouveau");
-            arme = true;
-            echecs = 0;
-        } else if (arme) {
-            echecs++;
-            noyau().journal('E', "Contrôle réseau : la box ne répond pas (%u/%u) · Wi-Fi %d dBm", echecs,
-                            REDEMARRER_APRES, (int)WiFi.RSSI());
-            if (echecs >= REDEMARRER_APRES)
-                noyau().redemarrer("surveillance : réseau injoignable depuis environ 30 min");
+            else if (avant)
+                noyau().journal('S', "Contrôle réseau : la box répond de nouveau (%d/%u) après %u échec(s)", recus,
+                                PINGS, avant);
+        } else if (box.arme() && (box.echecs() == 1 || action != ControleBox::RIEN)) {
+            // Une ligne au premier échec et à chaque action, pas toutes les 2 min.
+            noyau().journal('E', "Contrôle réseau : la box ne répond pas (%u/%u) · Wi-Fi %d dBm%s", box.echecs(),
+                            ControleBox::REDEMARRER_APRES, (int)WiFi.RSSI(),
+                            action == ControleBox::RELANCER_WIFI ? ", relance du Wi-Fi" : "");
         }
+        if (action == ControleBox::REDEMARRER) {
+            noyau().redemarrer("surveillance : réseau injoignable depuis environ 30 min");
+        } else if (action == ControleBox::RELANCER_WIFI) {
+            WiFi.disconnect(false);
+            delay(100);
+            WiFi.begin();
+            return;
+        }
+    }
+    if (box.echecs() && !attente && g_fini && maintenant - pingMs > ControleBox::REESSAI_MS) {
+        lancerPing();
+        attente = true;
+        pingMs = maintenant;
     }
     if (SOCLE_CONTROLE_HTTP && echecsHttp && !attenteHttp && maintenant - attenteHttpMs > HTTP_REESSAI_MS) {
         lancerHttp();
@@ -339,6 +362,7 @@ void Surveillance::boucle() {
     }
     if (g_fini) {
         lancerPing();
+        pingMs = maintenant;
         attente = true;  // un ping impossible à lancer est traité au tour suivant, comme une absence de réponse
     }
     if (SOCLE_CONTROLE_HTTP && !attenteHttp) {
