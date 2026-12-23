@@ -41,6 +41,9 @@ void Reseau::demarrer() {
     const Identite& id = noyau().identite();
     WiFi.setHostname(id.nom);  // avant WiFi.mode(), pour être transmis à la box
     WiFi.mode(WIFI_STA);
+    // Module sur secteur : radio toujours à l'écoute. En veille (réglage par défaut d'Arduino), il ne reçoit qu'au
+    // réveil suivant, et le 23/12 il est devenu injoignable alors qu'il se croyait connecté.
+    WiFi.setSleep(false);
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);  // plusieurs bornes du même nom : la plus forte
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     WiFi.setAutoReconnect(true);
@@ -57,6 +60,7 @@ void Reseau::demarrer() {
         portailMs_ = millis();
         noyau().journal('S', "Wi-Fi : réseau introuvable, point d'accès « %s » ouvert", id.pointAcces);
     }
+    noyau().vivant();  // autoConnect() a pu prendre 20 s et plus
     routes();
 }
 

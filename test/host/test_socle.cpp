@@ -90,16 +90,18 @@ int main() {
 
     // Contrôle de la box
     {
+        const uint32_t PAS = ControleBox::REESSAI_MS;
         ControleBox b;
-        for (int i = 0; i < 50; i++) CHECK(b.noter(false) == ControleBox::RIEN, "jamais répondu : rien");
-        CHECK(b.noter(true) == ControleBox::RIEN && b.arme() && b.echecs() == 0, "première réponse");
-        // Nuit du 23/12 : deux échecs de suite puis une réponse ne redémarrent plus.
-        CHECK(b.noter(false) == ControleBox::RIEN && b.noter(false) == ControleBox::RIEN, "deux échecs : rien");
-        CHECK(b.noter(true) == ControleBox::RIEN && b.echecs() == 0, "réponse : compteur à zéro");
+        uint32_t t = 0xffff0000UL;  // le compteur de millisecondes repasse par zéro pendant l'essai
+        for (int i = 0; i < 50; i++) CHECK(b.noter(0, t += PAS) == ControleBox::RIEN, "jamais répondu : rien");
+        CHECK(b.noter(5, t += PAS) == ControleBox::RIEN && b.arme() && !b.mauvais(), "première réponse");
+        CHECK(b.noter(0, t += PAS) == ControleBox::RIEN && b.noter(0, t += PAS) == ControleBox::RIEN, "deux échecs");
+        CHECK(b.noter(3, t += PAS) == ControleBox::RIEN && !b.mauvais(), "3 réponses sur 5 : liaison bonne");
+        // Aucune réponse : relance au 3e contrôle, redémarrage au 16e.
         int relances = 0, k = 0;
         ControleBox::Action a = ControleBox::RIEN;
         while (k < 100 && a != ControleBox::REDEMARRER) {
-            a = b.noter(false);
+            a = b.noter(0, t += PAS);
             k++;
             if (a == ControleBox::RELANCER_WIFI) {
                 relances++;
@@ -107,6 +109,21 @@ int main() {
             }
         }
         CHECK(k == 16 && relances == 1, "redémarrage au 16e échec : %d, %d relance(s)", k, relances);
+    }
+    {
+        // Liaison à moitié perdue (1 réponse sur 5) : relances espacées de 30 min, jamais de redémarrage.
+        ControleBox b;
+        uint32_t t = 1000, derniere = 0;
+        b.noter(5, t);
+        int relances = 0;
+        for (int i = 0; i < 90; i++) {  // 3 h
+            ControleBox::Action a = b.noter(1, t += ControleBox::REESSAI_MS);
+            CHECK(a != ControleBox::REDEMARRER, "pas de redémarrage tant que la box répond");
+            if (a != ControleBox::RELANCER_WIFI) continue;
+            if (relances++) CHECK(t - derniere >= ControleBox::ENTRE_RELANCES_MS, "relances trop proches");
+            derniere = t;
+        }
+        CHECK(relances == 6, "une relance par demi-heure : %d en 3 h", relances);
     }
 
     // Versions

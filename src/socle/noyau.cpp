@@ -115,6 +115,9 @@ void Noyau::demarrer(const Identite& id) {
 void Noyau::boucle() {
     if (!surveille_) {
         surveille_ = true;
+        // Réarmé avant de raccourcir le délai : si setup() a duré plus de 30 s (Wi-Fi introuvable, portail ouvert), le
+        // nouveau délai serait déjà dépassé et le module redémarrerait en boucle.
+        esp_task_wdt_reset();
         esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
         esp_task_wdt_reset();
         uint32_t duree = millis();
