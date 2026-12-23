@@ -47,7 +47,8 @@ class Noyau {
     void demarrer(const Identite& id);
     void boucle();
     // Réarme le chien de garde : à la fin d'un tour complet de la boucle (socle.cpp), et pendant la réception d'un
-    // fichier de mise à jour tant qu'elle avance (web.cpp). Nulle part ailleurs.
+    // fichier de mise à jour tant qu'elle avance (web.cpp), et une fois après la connexion au démarrage (reseau.cpp).
+    // Nulle part ailleurs.
     void vivant();
     const Identite& identite() const { return id_; }
 

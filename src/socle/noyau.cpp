@@ -27,6 +27,7 @@ static const uint32_t MAGIE_RAISON = 0x52414953UL;
 static char g_raisonLue[64];
 
 static const uint32_t HEURE_VALIDE = 1700000000UL;  // avant : heure pas encore reçue d'Internet
+static const uint32_t HEURE_MAX = 2100000000UL;     // après (2036) : heure fausse, comme si elle n'était pas reçue
 static const uint32_t CHIEN_DE_GARDE_S = 30;
 static const uint32_t CHIEN_DE_GARDE_DEMARRAGE_S = 180;    // pendant setup(), avant le premier tour de boucle
 static const uint32_t JOURNAL_FLASH_MS = 600000UL;         // copie en flash toutes les 10 min si changement
@@ -99,6 +100,15 @@ void Noyau::demarrer(const Identite& id) {
     journal_.numeroDemarrage(demarrage_);
     journalSauve_ = journal_.dernier();
 
+    // Nouvelle version : l'heure gardée au redémarrage est effacée, elle revient d'Internet. ESP-IDF en garde une
+    // partie en mémoire RTC, à un emplacement qui dépend du programme : le 23/12, le premier démarrage en 0.29.0 (trace
+    // RTC agrandie) a donné 2085.
+    if (socle_.getString("version", "") != id_.version) {
+        struct timeval zero = {0, 0};
+        settimeofday(&zero, nullptr);
+        socle_.putString("version", id_.version);
+    }
+
     setenv("TZ", SOCLE_FUSEAU, 1);
     tzset();
     configTzTime(SOCLE_FUSEAU, "pool.ntp.org", "time.google.com");
@@ -115,6 +125,9 @@ void Noyau::demarrer(const Identite& id) {
 void Noyau::boucle() {
     if (!surveille_) {
         surveille_ = true;
+        // Réarmé avant de raccourcir le délai : si setup() a duré plus de 30 s (Wi-Fi introuvable, portail ouvert), le
+        // nouveau délai serait déjà dépassé et le module redémarrerait en boucle.
+        esp_task_wdt_reset();
         esp_task_wdt_init(CHIEN_DE_GARDE_S, true);
         esp_task_wdt_reset();
         uint32_t duree = millis();
@@ -166,8 +179,8 @@ void Noyau::journal(char type, const char* fmt, ...) {
 }
 
 uint32_t Noyau::epoch() const {
-    time_t t = time(nullptr);
-    return (uint32_t)t >= HEURE_VALIDE ? (uint32_t)t : 0;
+    uint32_t t = (uint32_t)time(nullptr);
+    return t >= HEURE_VALIDE && t < HEURE_MAX ? t : 0;
 }
 
 bool Noyau::heureLocale(uint32_t e, struct tm& sortie) const {
