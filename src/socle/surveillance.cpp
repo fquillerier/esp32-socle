@@ -346,7 +346,9 @@ void Surveillance::boucle() {
         if (premiere && box.arme())
             noyau().journal('S', "Contrôle réseau : la box %s répond", WiFi.gatewayIP().toString().c_str());
         if (avant && !box.mauvais())
-            noyau().journal('S', "Contrôle réseau : liaison rétablie (%d/%u) après %u mauvais contrôle(s)", recus,
+            noyau().journal(recus < ControleBox::PINGS ? 'W' : 'S',
+                            "Contrôle réseau : liaison %s (%d/%u) après %u mauvais contrôle(s)",
+                            recus < ControleBox::PINGS ? "meilleure, encore des pertes" : "rétablie", recus,
                             ControleBox::PINGS, avant);
         else if (box.mauvais() == 1 || action != ControleBox::RIEN)
             // Une ligne au premier mauvais contrôle et à chaque action, pas toutes les 2 min.

@@ -114,6 +114,8 @@ const SOCLE = {
 // ---------- API
 async function api(chemin, opt) {
   if (SOCLE.demo) return demoApi(chemin, opt);
+  // Installation en cours : les lectures de fond attendent, chaque connexion prend de la mémoire au module.
+  if (Date.now() < SOCLE.pauseMaj && !(opt && opt.method === "POST") && chemin !== "/api/maj") throw new Error(503);
   // En-tête X-Socle : le module refuse toute action (POST) qui ne vient pas de l'application (protection CSRF).
   const o = Object.assign({cache: "no-store"}, opt || {});
   o.headers = Object.assign({"X-Socle": "1"}, o.headers || {});
@@ -128,6 +130,7 @@ async function api(chemin, opt) {
   catch (e) { if (!r) SOCLE.liaison(false); throw e; }
   finally { clearTimeout(delai); }
 }
+SOCLE.pauseMaj = 0;  // jusqu'à quand les lectures de fond attendent (installation en cours)
 // Liaison avec le module, d'après chaque requête (l'appareil appelle aussi SOCLE.liaison pour les siennes). Sans
 // réponse depuis 8 s : les vues qui commandent l'appareil (vuesCommande) sont grisées et leurs boutons ne partent plus.
 SOCLE.vuesCommande = ["home"];
@@ -152,7 +155,7 @@ async function lireReponse(r, o) {
   // Session absente ou expirée : lecture seule. La connexion ne s'ouvre que pour une action (jamais pour une lecture
   // de fond, qui viderait le champ pendant la saisie), et jamais si elle est déjà ouverte.
   if (r.status === 401) { SOCLE.connecte = false; majVerrou(); if (o.method === "POST" && !$("cx-ov").classList.contains("v")) connexion(); throw new Error(401); }
-  if (r.status === 503) { if (!SOCLE._occupeToast || Date.now() - SOCLE._occupeToast > 30000) { SOCLE._occupeToast = Date.now(); toast("Mise à jour en cours : le module répondra dans une minute"); } throw new Error(503); }
+  if (r.status === 503) { SOCLE.pauseMaj = Date.now() + 10000; if (!SOCLE._occupeToast || Date.now() - SOCLE._occupeToast > 30000) { SOCLE._occupeToast = Date.now(); toast("Mise à jour en cours : le module répondra dans une minute"); } throw new Error(503); }
   if (!r.ok) throw new Error(r.status);
   return r.json();
 }
@@ -332,6 +335,7 @@ function notesMd(t) {
 async function chargerMaj(force) {
   let u; try { u = await api("/api/maj"); } catch (e) { return; }
   SOCLE.majEtat = u;
+  SOCLE.pauseMaj = u.etat === "telechargement" ? Date.now() + 10000 : 0;
   if (!REL || force) {
     try {
       const r = await fetch("https://api.github.com/repos/" + u.depot + "/releases?per_page=30");
@@ -339,7 +343,7 @@ async function chargerMaj(force) {
     } catch (e) { REL = REL || []; }
   }
   afficherMaj();
-  if (u.etat === "telechargement" || majAttendue()) setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), u.etat === "telechargement" ? 1500 : 3000);
+  if (u.etat === "telechargement" || majAttendue()) setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), u.etat === "telechargement" ? 5000 : 3000);
 }
 // Étapes d'une installation lancée depuis ce téléphone (0.24.0, comme sur le spa) : la version visée est gardée
 // le temps de l'installation, pour reconnaître l'arrivée de la nouvelle version après le redémarrage.

@@ -57,9 +57,7 @@ class Maj {
     String derniere_, derniereUrl_, derniereSha_, erreurVerif_;
     // Version demandée juste avant un redémarrage (mémoire trop morcelée) : installée dès la vérification qui suit.
     String apresDemarrage_;
-    bool direct_ = false;       // installation en cours lancée sans redémarrage préalable
-    bool echecDirect_ = false;  // une installation sans redémarrage a échoué : la suivante redémarre d'abord
-    bool redemarre_ = false;    // déjà redémarré pour installer : pas une seconde fois (pas de boucle)
+    bool redemarre_ = false;  // déjà redémarré pour installer : pas une seconde fois (pas de boucle)
     uint32_t verifieA_ = 0;
     bool envoiOk_ = false;
     volatile bool verifEnCours_ = false, verifFaite_ = false;
