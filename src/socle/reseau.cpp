@@ -49,8 +49,8 @@ void Reseau::demarrer() {
     // Module sur secteur : radio toujours à l'écoute. En veille (réglage par défaut d'Arduino), il ne reçoit qu'au
     // réveil suivant, et le 23/12 il est devenu injoignable alors qu'il se croyait connecté.
     WiFi.setSleep(false);
-    // Canal de 20 MHz : conseillé par Espressif quand il y a beaucoup de Wi-Fi autour ; le débit suffit largement.
-    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    // Largeur d'origine, remise explicitement : les 20 MHz de la 0.30.0 restent sinon enregistrés dans le module.
+    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT40);
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);  // plusieurs bornes du même nom : la plus forte
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     WiFi.setAutoReconnect(true);
@@ -101,33 +101,6 @@ void Reseau::lancerMdns(uint32_t maintenant) {
     mdnsEchec_ = !a;
 }
 
-// Vrai tant que la connexion est refaite en WPA2 : le reste de la boucle attend la connexion définitive.
-bool Reseau::passerEnWpa2(bool connecte, uint32_t maintenant) {
-    switch (wpa2_.tour(connecte, connecte && esp_wifi_sta_pmf_enabled(), !portailOuvert_ && !travail_, maintenant)) {
-        case EssaiWpa2::COUPER:
-            // Après la connexion : WiFi.begin() remet le choix automatique à chaque fois. Réglage relu par la
-            // bibliothèque à la connexion suivante.
-            if (esp_wifi_disable_pmf_config(WIFI_IF_STA) != ESP_OK)
-                noyau().journal('W', "Wi-Fi : réglage WPA2 refusé par le module");
-            esp_wifi_disconnect();
-            etaitConnecte_ = false;
-            break;
-        case EssaiWpa2::CONNECTER:
-            esp_wifi_connect();
-            break;
-        case EssaiWpa2::ABANDONNER:
-            noyau().journal('W', "Wi-Fi : la box n'accepte pas le WPA2 seul, retour au choix automatique");
-            if (!connecte) {
-                esp_wifi_disconnect();
-                WiFi.begin();
-            }
-            break;
-        default:
-            break;
-    }
-    return wpa2_.enCours();
-}
-
 void Reseau::boucle() {
     uint32_t maintenant = millis();
     if (portailOuvert_) {
@@ -143,7 +116,6 @@ void Reseau::boucle() {
     }
 
     bool c = connecte();
-    if (passerEnWpa2(c, maintenant)) return;
     if (c && !etaitConnecte_) {
         if (portailOuvert_) portail(false);
         const Identite& id = noyau().identite();
@@ -209,7 +181,6 @@ void Reseau::boucle() {
     // Changement de réseau, avec retour sur l'ancien en cas d'échec
     if (travail_ == 1 && maintenant - travailMs_ > 800) {  // laisser partir la réponse HTTP
         noyau().journal('W', "Changement de réseau Wi-Fi : « %s »", nouveauSsid_.c_str());
-        wpa2_.nouveauReseau();
         WiFi.disconnect(false);
         delay(100);
         if (nouveauMdp_.length())

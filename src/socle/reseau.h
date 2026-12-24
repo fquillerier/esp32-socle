@@ -15,8 +15,6 @@
 #include <functional>
 #include <string>
 
-#include "essai_wpa2.h"
-
 namespace socle {
 
 class Reseau {
@@ -45,7 +43,6 @@ class Reseau {
     void fin(bool ok, const String& message);
     void portail(bool ouvrir);
     void lancerMdns(uint32_t maintenant);
-    bool passerEnWpa2(bool connecte, uint32_t maintenant);
     void routes();
 
     Point points_[MAX_POINTS];
@@ -62,7 +59,6 @@ class Reseau {
     bool dernierOk_ = true;
     uint32_t dernierA_ = 0;
     bool etaitConnecte_ = false;
-    EssaiWpa2 wpa2_;
     bool mdnsOk_ = false, mdnsEchec_ = false;
     uint32_t mdnsMs_ = 0;
     bool portailOuvert_ = false;

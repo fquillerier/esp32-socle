@@ -7,7 +7,6 @@
 
 #include "socle/automate.h"
 #include "socle/controle_box.h"
-#include "socle/essai_wpa2.h"
 #include "socle/historique.h"
 #include "socle/journal.h"
 #include "socle/json.h"
@@ -88,32 +87,6 @@ static void testAutomate(uint32_t depart) {
 int main() {
     testAutomate(0);
     testAutomate(0xFFFFFF00u);  // compteur de millisecondes qui repasse par zéro (tous les 49 jours)
-
-    // Connexion refaite en WPA2 sur une box en WPA2/WPA3
-    for (uint32_t t0 : {0u, 0xFFFFFF80u}) {
-        using W = EssaiWpa2;
-        W w;
-        uint32_t t = t0;
-        CHECK(w.tour(false, false, true, t) == W::RIEN, "pas connecté : rien");
-        CHECK(w.tour(true, false, true, t) == W::RIEN && !w.enCours(), "réseau WPA2 simple : jamais touché");
-        CHECK(w.tour(true, true, false, t) == W::RIEN, "portail ou changement de réseau : attendre");
-        CHECK(w.tour(true, true, true, t) == W::COUPER && w.enCours(), "trames protégées : on coupe");
-        CHECK(w.tour(true, true, true, t + 100) == W::RIEN, "pause");
-        CHECK(w.tour(false, false, true, t += W::PAUSE_MS) == W::CONNECTER, "nouvelle connexion");
-        CHECK(w.tour(false, false, true, t += 3000) == W::RIEN && w.enCours(), "connexion en cours");
-        CHECK(w.tour(true, false, true, t += 100) == W::REUSSI && !w.enCours(), "connecté en WPA2");
-        CHECK(w.tour(true, false, true, t += 100) == W::RIEN, "stable");
-        // Reconnexion automatique revenue en WPA3, et la box refuse cette fois le WPA2 : un seul essai.
-        CHECK(w.tour(true, true, true, t) == W::COUPER, "nouvel essai");
-        CHECK(w.tour(false, false, true, t += W::PAUSE_MS) == W::CONNECTER, "connexion");
-        CHECK(w.tour(false, false, true, t += W::DELAI_MS) == W::ABANDONNER && !w.enCours(), "refus : retour");
-        CHECK(w.tour(true, true, true, t += 5000) == W::RIEN, "pas de boucle");
-        w.nouveauReseau();
-        CHECK(w.tour(true, true, true, t) == W::COUPER, "autre réseau : nouvel essai");
-        CHECK(w.tour(false, false, true, t += W::PAUSE_MS) == W::CONNECTER, "connexion");
-        CHECK(w.tour(true, true, true, t += 3000) == W::ABANDONNER, "réglage sans effet : on n'insiste pas");
-        CHECK(w.tour(true, true, true, t += 3000) == W::RIEN, "pas de boucle");
-    }
 
     // Contrôle de la box
     {
