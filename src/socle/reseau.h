@@ -15,7 +15,6 @@
 #include <functional>
 #include <string>
 
-#include "essai_wpa2.h"
 #include "mode_wifi.h"
 
 namespace socle {
@@ -50,7 +49,6 @@ class Reseau {
     void fin(bool ok, const String& message);
     void portail(bool ouvrir);
     void lancerMdns(uint32_t maintenant);
-    bool passerEnWpa2(bool connecte, uint32_t maintenant);
     bool changerMode(bool connecte, uint32_t maintenant);
     void reglerMode(bool simple);
     void routes();
@@ -69,7 +67,6 @@ class Reseau {
     bool dernierOk_ = true;
     uint32_t dernierA_ = 0;
     bool etaitConnecte_ = false;
-    EssaiWpa2 wpa2_;
     Bascule bascule_;
     bool simple_ = false, simpleRefuse_ = false;
     String reseauSimple_;  // réseau à joindre en mode simplifié (enregistré)
