@@ -108,33 +108,6 @@ void Reseau::lancerMdns(uint32_t maintenant) {
     mdnsEchec_ = !a;
 }
 
-// Vrai tant que la connexion est refaite en WPA2 : le reste de la boucle attend la connexion définitive.
-bool Reseau::passerEnWpa2(bool connecte, uint32_t maintenant) {
-    switch (wpa2_.tour(connecte, connecte && esp_wifi_sta_pmf_enabled(), !portailOuvert_ && !travail_, maintenant)) {
-        case EssaiWpa2::COUPER:
-            // Après la connexion : WiFi.begin() remet le choix automatique à chaque fois. Réglage relu par la
-            // bibliothèque à la connexion suivante.
-            if (esp_wifi_disable_pmf_config(WIFI_IF_STA) != ESP_OK)
-                noyau().journal('W', "Wi-Fi : réglage WPA2 refusé par le module");
-            esp_wifi_disconnect();
-            etaitConnecte_ = false;
-            break;
-        case EssaiWpa2::CONNECTER:
-            esp_wifi_connect();
-            break;
-        case EssaiWpa2::ABANDONNER:
-            noyau().journal('W', "Wi-Fi : la box n'accepte pas le WPA2 seul, retour au choix automatique");
-            if (!connecte) {
-                esp_wifi_disconnect();
-                WiFi.begin();
-            }
-            break;
-        default:
-            break;
-    }
-    return wpa2_.enCours();
-}
-
 void Reseau::reglerMode(bool simple) {
     uint8_t p = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
     if (!simple) p |= WIFI_PROTOCOL_11N;
@@ -163,7 +136,7 @@ bool Reseau::changerMode(bool connecte, uint32_t maintenant) {
     }
     switch (bascule_.tour(connecte, maintenant)) {
         case Bascule::CONNECTER:
-            esp_wifi_connect();  // pas WiFi.begin(), qui remettrait le choix automatique du WPA3
+            esp_wifi_connect();
             break;
         case Bascule::REUSSI:
             if (simple_) noyau().reglagesSocle().putString("wifi_simple", reseauSimple_);
@@ -201,7 +174,6 @@ void Reseau::boucle() {
     }
 
     bool c = connecte();
-    if (!bascule_.enCours() && passerEnWpa2(c, maintenant)) return;
     if (changerMode(c, maintenant)) return;
     if (c && !etaitConnecte_) {
         if (portailOuvert_) portail(false);
@@ -270,7 +242,6 @@ void Reseau::boucle() {
     // Changement de réseau, avec retour sur l'ancien en cas d'échec
     if (travail_ == 1 && maintenant - travailMs_ > 800) {  // laisser partir la réponse HTTP
         noyau().journal('W', "Changement de réseau Wi-Fi : « %s »", nouveauSsid_.c_str());
-        wpa2_.nouveauReseau();
         simpleRefuse_ = false;
         WiFi.disconnect(false);
         delay(100);
