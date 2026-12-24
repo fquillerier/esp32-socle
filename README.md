@@ -13,7 +13,7 @@ socle fournit le reste, identique partout :
 | Réseau | point d'accès de configuration non bloquant, nom `.local`, recherche des réseaux, changement avec retour sur l'ancien ; page qui garde la saisie et réessaie seule pendant une coupure (0.31) | ✅ 0.2 |
 | Web | serveur, application compressée, mot de passe, API, journal | ✅ 0.2 |
 | Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
-| MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
+| MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements ; sur le port 443, par un tunnel web (WebSocket, certificat vérifié contre `racines.h`, écrit par `outils/racines.py`) | ✅ 0.4, tunnel 0.34 |
 | Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées ; une écriture qui échoue ne fait rien avancer, au plus 64 relevés en attente, fichier limité à 40 Ko (leçons des radiateurs) | ✅ 0.23 |
 | Courbe | `courbe(series, o)` dans `socle.js` : courbe SVG commune (mesure, consigne en pointillé, bandeau de chauffe, trous coupés), reprise des radiateurs | ✅ 0.23 |
 | Calendrier | `SOCLE.calendrier(el, max)` dans `socle.js` : choix d'un jour sur un mois, en français, repris des radiateurs (2.3.1) ; `el.value` et « change » comme une liste | ✅ 0.28 |

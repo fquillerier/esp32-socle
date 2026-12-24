@@ -6,6 +6,8 @@
 //
 // Réglé dans l'application (Plus › Home Assistant), jamais dans le code. La connexion tourne dans sa propre
 // tâche : un serveur injoignable (attente de plusieurs secondes) ne bloque jamais la boucle de l'appareil.
+// Trois liaisons, selon les réglages : simple ou chiffrée (serveur sur le même réseau, certificat non vérifié), ou,
+// chiffrée sur le port 443, par un tunnel web (Cloudflare) : MQTT dans un WebSocket, certificat vérifié.
 // L'appareil publie et reçoit par files d'attente ; les commandes reçues lui sont remises dans sa boucle.
 //
 // Sujets : <nom>/status ("online" / "offline", message de dernière volonté), les états de l'appareil sous

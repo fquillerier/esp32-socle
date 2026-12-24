@@ -11,6 +11,7 @@
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/mode_wifi.h"
+#include "socle/mqtt_ws.h"
 #include "socle/reprise.h"
 #include "socle/textes.h"
 #include "socle/version.h"
@@ -28,6 +29,121 @@ static int n = 0, ko = 0;
             printf("\n");                      \
         }                                      \
     } while (0)
+
+// Tunnel MQTT : lien simulé (ce que le serveur envoie, ce que le module a écrit).
+struct LienTest {
+    std::string recu, ecrit;
+    bool ouvert = true;
+    size_t accepte = SIZE_MAX;  // octets acceptés avant la coupure
+    size_t write(const uint8_t* p, size_t n) {
+        if (!ouvert || ecrit.size() + n > accepte) return 0;
+        ecrit.append((const char*)p, n);
+        return n;
+    }
+    int read() {
+        if (recu.empty()) return -1;
+        int c = (uint8_t)recu[0];
+        recu.erase(0, 1);
+        return c;
+    }
+    int available() { return (int)recu.size(); }
+    bool connected() { return ouvert; }
+    void stop() { ouvert = false; }
+};
+struct OutilsTest {
+    static uint32_t t;
+    static uint32_t ms() { return t; }
+    static void pause() { t += 10; }
+    static uint32_t alea() { return 0x04030201; }
+};
+uint32_t OutilsTest::t = 0;
+using Ws = FluxWs<LienTest, OutilsTest>;
+
+static std::string lireTout(Ws& ws) {
+    std::string s;
+    for (int c; (c = ws.lire()) >= 0;) s += (char)c;
+    return s;
+}
+
+static void testTunnel() {
+    {
+        LienTest l;
+        Ws ws(l);
+        l.recu = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n";
+        l.recu += "\x82\x02";
+        l.recu += "ab";
+        CHECK(ws.ouvrir("mqtt.exemple.fr") == 101, "ouverture");
+        CHECK(l.ecrit.find("GET /mqtt HTTP/1.1\r\nHost: mqtt.exemple.fr\r\n") == 0, "demande");
+        CHECK(l.ecrit.find("Sec-WebSocket-Protocol: mqtt\r\n") != std::string::npos, "sous-protocole");
+        CHECK(l.ecrit.find("Sec-WebSocket-Key: AQEBAQEBAQEBAQEBAQEBAQ==\r\n\r\n") != std::string::npos, "clé");
+        CHECK(lireTout(ws) == "ab", "données arrivées avec la réponse");
+    }
+    for (int code : {403, 502}) {
+        LienTest l;
+        Ws ws(l);
+        l.recu = "HTTP/1.1 " + std::to_string(code) + " Non\r\n\r\n";
+        CHECK(ws.ouvrir("h") == code, "refus %d", code);
+    }
+    {
+        LienTest l;
+        Ws ws(l);
+        uint32_t avant = OutilsTest::t;
+        CHECK(ws.ouvrir("h") == 0 && OutilsTest::t - avant >= Ws::REPONSE_MS, "serveur muet : abandon");
+        l.recu = "SSH-2.0-OpenSSH_9.6\r\n\r\n";
+        CHECK(ws.ouvrir("h") == 0, "ce n'est pas du web");
+    }
+    {  // envoi : petite trame, puis message découpé
+        LienTest l;
+        Ws ws(l);
+        CHECK(ws.ecrire((const uint8_t*)"abcde", 5) == 5, "envoi");
+        CHECK(l.ecrit ==
+                  "\x82\x85\x01\x02\x03\x04"
+                  "\x60\x60\x60\x60\x64",
+              "trame masquée");
+        l.ecrit = "";
+        std::string gros(1500, 'x');
+        CHECK(ws.ecrire((const uint8_t*)gros.data(), gros.size()) == 1500, "gros envoi");
+        CHECK(l.ecrit.size() == 1500 + 2 * 8, "deux trames : %u", (unsigned)l.ecrit.size());
+        CHECK((uint8_t)l.ecrit[1] == 0xFE && l.ecrit[2] == 4 && l.ecrit[3] == 0, "longueur sur deux octets");
+        l.accepte = l.ecrit.size() + 1040;
+        CHECK(ws.ecrire((const uint8_t*)gros.data(), gros.size()) == 1024, "coupure au milieu : envoi partiel signalé");
+    }
+    {  // réception : trames morcelées, longue, vide, ping au milieu
+        LienTest l;
+        Ws ws(l);
+        std::string flux = "\x02\x02";
+        flux += "ab";
+        flux += "\x89\x02";
+        flux += "hi";
+        flux += std::string("\x80\x00", 2);
+        flux += std::string("\x82\x7E\x01\x00", 4) + std::string(256, 'y');
+        std::string lu;
+        for (char c : flux) {
+            l.recu += c;
+            lu += lireTout(ws);
+        }
+        CHECK(lu == "ab" + std::string(256, 'y'), "données reçues octet par octet : %u", (unsigned)lu.size());
+        CHECK(l.ecrit ==
+                  "\x8A\x82\x01\x02\x03\x04"
+                  "\x69\x6B",
+              "réponse au ping");
+        CHECK(l.ouvert, "liaison gardée");
+        l.recu = "\x82\x05";
+        l.recu += "abc";
+        CHECK(ws.disponible() == 3, "seulement ce qui est arrivé");
+        l.recu += "de\x82\x01";
+        l.recu += "f";
+        CHECK(ws.disponible() == 5, "jamais au-delà de la trame");
+    }
+    const std::string fautes[] = {"\x88\x02\x03\xE8", "\x82\x81", "\x83\x01", "\x89\x7E",
+                                  "\x82\x7F\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF"};
+    for (const std::string& f : fautes) {
+        LienTest l;
+        Ws ws(l);
+        l.recu = f;
+        CHECK(ws.lire() < 0 && !l.ouvert, "fermeture ou trame invalide : liaison fermée");
+    }
+}
 
 // Automate de la boucle : horloge simulée, avancée par les étapes elles-mêmes.
 static uint32_t g_ms = 0;
@@ -87,6 +203,7 @@ static void testAutomate(uint32_t depart) {
 }
 
 int main() {
+    testTunnel();
     testAutomate(0);
     testAutomate(0xFFFFFF00u);  // compteur de millisecondes qui repasse par zéro (tous les 49 jours)
 

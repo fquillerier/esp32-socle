@@ -3,6 +3,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <mbedtls/x509.h>
 
 #include <deque>
 #include <memory>
@@ -12,7 +13,9 @@
 
 #include "https.h"
 #include "json.h"
+#include "mqtt_ws.h"
 #include "noyau.h"
+#include "racines.h"
 #include "reseau.h"
 #include "web.h"
 
@@ -23,6 +26,8 @@ Mqtt& mqtt() { return g_mqtt; }
 
 static const size_t FILE_MAX = 64;
 static const uint32_t REESSAI_MS = 15000UL;
+static const uint16_t PORT_WEB =
+    443;  // chiffré sur ce port : le serveur est derrière un tunnel, MQTT passe en WebSocket
 
 struct Message {
     std::string sujet, texte;
@@ -101,12 +106,72 @@ static void recu(char* sujet, uint8_t* donnees, unsigned int n) {
     if (g_entree.size() < FILE_MAX) g_entree.push_back({sujet, std::string((const char*)donnees, n), false});
 }
 
+struct OutilsWs {
+    static uint32_t ms() { return millis(); }
+    static void pause() { vTaskDelay(pdMS_TO_TICKS(10)); }
+    static uint32_t alea() { return esp_random(); }
+};
+
+// Le client réseau vu par PubSubClient quand MQTT passe par un tunnel : la connexion chiffrée, puis le WebSocket.
+class ClientTunnel : public Client {
+  public:
+    explicit ClientTunnel(WiFiClientSecure& lien) : lien_(lien), ws_(lien) {}
+
+    int connect(const char* hote, uint16_t port) override {
+        IPAddress ip;
+        code = WiFi.hostByName(hote, ip) ? NON_CHIFFREE : NOM_INCONNU;
+        if (code == NOM_INCONNU || !lien_.connect(hote, port)) return 0;
+        code = ws_.ouvrir(hote);
+        if (code == 101) return 1;
+        lien_.stop();
+        return 0;
+    }
+    int connect(IPAddress, uint16_t) override { return 0; }  // un tunnel se joint par son nom
+    size_t write(uint8_t c) override { return ws_.ecrire(&c, 1); }
+    size_t write(const uint8_t* p, size_t n) override { return ws_.ecrire(p, n); }
+    int available() override { return ws_.disponible(); }
+    int read() override { return ws_.lire(); }
+    int read(uint8_t* p, size_t n) override {
+        size_t k = 0;
+        for (int c; k < n && (c = ws_.lire()) >= 0; k++) p[k] = (uint8_t)c;
+        return k ? (int)k : -1;
+    }
+    int peek() override { return ws_.disponible() > 0 ? lien_.peek() : -1; }
+    void flush() override {}
+    void stop() override { lien_.stop(); }
+    uint8_t connected() override { return lien_.connected(); }
+    operator bool() override { return connected(); }
+
+    enum { NON_CHIFFREE = -1, NOM_INCONNU = -2 };
+    int code = NON_CHIFFREE;  // réponse du serveur à l'ouverture, ou l'étape qui a échoué avant
+
+  private:
+    WiFiClientSecure& lien_;
+    FluxWs<WiFiClientSecure, OutilsWs> ws_;
+};
+
+static String erreurTunnel(int code, WiFiClientSecure& lien) {
+    if (code == 101) return "";  // tunnel ouvert : c'est MQTT qui refuse
+    if (code == ClientTunnel::NOM_INCONNU) return "nom du serveur introuvable (DNS)";
+    if (code == ClientTunnel::NON_CHIFFREE) {
+        char msg[96] = "";
+        int e = lien.lastError(msg, sizeof(msg));
+        if (e == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || e == MBEDTLS_ERR_X509_FATAL_ERROR)
+            return "certificat du serveur refusé : ce n'est pas le bon serveur, ou une autorité inconnue";
+        return "serveur injoignable" + (msg[0] ? " (" + String(msg) + ")" : String());
+    }
+    if (code == 0) return "le tunnel ne répond pas";
+    if (code == 403) return "connexion refusée par le tunnel (403) : protection anti-robots ou accès restreint";
+    if (code >= 500) return "tunnel joint, mais pas le serveur MQTT derrière lui (" + String(code) + ")";
+    return "le tunnel n'ouvre pas de liaison MQTT (" + String(code) + ")";
+}
+
 // La tâche MQTT : seule à toucher la connexion.
 void Mqtt::tache(void*) {
     Mqtt& m = g_mqtt;
     WiFiClient simple;
     WiFiClientSecure chiffre;
-    chiffre.setInsecure();  // serveur maison : chiffrement sans vérification du certificat (comme le spa)
+    std::unique_ptr<ClientTunnel> tunnel;  // environ 1 Ko, seulement si le serveur est derrière un tunnel
     PubSubClient client;
     client.setBufferSize(2048);  // les configurations de découverte dépassent les 256 octets par défaut
     client.setCallback(recu);
@@ -159,10 +224,18 @@ void Mqtt::tache(void*) {
                 port = m.port_;
                 tls = m.tls_;
             }
-            if (tls)
-                client.setClient(chiffre);
-            else
-                client.setClient(simple);
+            if (!tls || port != PORT_WEB) {
+                chiffre.setInsecure();  // serveur maison : chiffrement sans vérification du certificat (comme le spa)
+                client.setClient(tls ? (Client&)chiffre : (Client&)simple);
+                tunnel.reset();
+            } else {
+                if (!tunnel) tunnel.reset(new (std::nothrow) ClientTunnel(chiffre));
+                if (!tunnel) {
+                    m.erreur_ = "mémoire insuffisante pour la liaison par le tunnel";
+                    continue;
+                }
+                client.setClient(*tunnel);
+            }
             client.setServer(hote.c_str(), port);
             std::string dispo = m.sujetDisponibilite();
             if (tls) {
@@ -178,12 +251,18 @@ void Mqtt::tache(void*) {
                     continue;
                 }
             }
+            if (tunnel) {                    // par internet : le serveur doit prouver qu'il porte bien ce nom
+                chiffre.setCACert(nullptr);  // annule setInsecure()
+                chiffre.setCACertBundle(RACINES);
+            }
             bool ok = client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
                                      mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
             if (!ok) {
                 int etat = client.state();
+                String detail = tunnel ? erreurTunnel(tunnel->code, chiffre) : String();
                 fermer();
-                m.erreur_ = "connexion refusée ou serveur injoignable (code " + String(etat) + ")";
+                m.erreur_ =
+                    detail.length() ? detail : "connexion refusée ou serveur injoignable (code " + String(etat) + ")";
                 continue;
             }
             m.erreur_ = "";
@@ -191,7 +270,10 @@ void Mqtt::tache(void*) {
             m.reconnecte_ = true;
             m.resabonner_ = true;
             m.connecte_ = true;
-            noyau().journal('S', "MQTT connecté à %s:%u%s", hote.c_str(), port, tls ? " (chiffré)" : "");
+            noyau().journal('S', "MQTT connecté à %s:%u%s", hote.c_str(), port,
+                            tunnel ? " (par le tunnel, certificat vérifié)"
+                            : tls  ? " (chiffré)"
+                                   : "");
         }
         if (m.resabonner_) {
             m.resabonner_ = false;
