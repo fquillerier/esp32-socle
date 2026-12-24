@@ -94,7 +94,7 @@
       <div class="kv"><span>Adresse de la page</span><span id="w-nom">—</span></div>
       <div class="kv"><span>Adresse IP</span><span id="w-ip">—</span></div>
     </section>
-    <a class="btn wide" data-go="wifi" style="background:var(--card)">Changer de réseau Wi-Fi</a>
+    <a class="btn wide" data-go="wifi">Changer de réseau Wi-Fi</a>
     <details class="card fold" style="margin-top:12px"><summary>Avancé</summary>
       <div class="kv"><span>Borne (BSSID)</span><span id="w-bssid" style="font-family:var(--mono)">—</span></div>
       <div class="kv"><span>Canal</span><span id="w-canal">—</span></div>
@@ -108,9 +108,10 @@
   <!-- Changer de réseau -->
   <section class="view" id="v-wifi" data-retour="reseau">
     <div class="phead"><a class="back" data-go="reseau" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></a><h2>Changer de réseau</h2></div>
-    <p class="small" style="margin:0 4px 10px">Réseaux vus par le module, du plus fort au plus faible. Le nouveau réseau doit être sur la même box pour que la page reste accessible ; en cas d'échec, le module revient seul sur l'ancien après 25 s.</p>
-    <section class="card"><div id="w-liste"><p class="small" style="margin:0">Aucune recherche pour l'instant.</p></div></section>
-    <button class="btn wide" id="w-chercher" style="background:var(--card)">Rechercher les réseaux</button>
+    <p class="small" style="margin:0 4px 10px">Choisissez un réseau de la même box. En cas d'échec, le module revient seul sur l'ancien.</p>
+    <div id="w-etat" role="status"></div>
+    <section class="card"><div id="w-liste"></div></section>
+    <button class="btn wide" id="w-chercher">Rechercher les réseaux</button>
     <div class="small center" id="w-dernier" style="margin-top:8px"></div>
   </section>
 

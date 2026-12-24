@@ -249,8 +249,8 @@ function show(v) {
     if (act) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
   scrollTo(0, 0);
-  if (v === "home" && SOCLE.module) afficherMeteo(SOCLE.module.meteo);
-  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: () => { afficherModule(); chargerJournalMini(); }, appli: chargerMeteo}[v];
+  afficherModule();
+  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: chargerJournalMini, appli: chargerMeteo}[v];
   if (f) f(true);
   if (SOCLE.surVue[v]) SOCLE.surVue[v]();
 }
@@ -289,11 +289,13 @@ function afficherModule() {
   if (SOCLE.enLigne || document.hidden) SOCLE.horsDepuis = 0;
   else if (!SOCLE.horsDepuis) SOCLE.horsDepuis = Date.now();
   const lu = SOCLE.luA ? new Date(SOCLE.luA) : null;
-  const txt = !SOCLE.injoignable ? "" : "Module injoignable." +
+  // La page « Changer de réseau » le dit elle-même : recharger y effacerait la saisie.
+  const txt = !SOCLE.injoignable || SOCLE.vue === "wifi" ? "" : "Module injoignable." +
     (lu ? " Valeurs de " + (lu.toDateString() === new Date().toDateString() ? pad(lu.getHours()) + ":" + pad(lu.getMinutes()) : heureTxt(SOCLE.luA / 1000)) + ", commandes en pause." : "") +
     (SOCLE.horsDepuis && Date.now() - SOCLE.horsDepuis > 30000 ? " Touchez ⟳ pour recharger, ou fermez puis rouvrez l'appli depuis son icône." : "");
   if ($("horsLigne").textContent !== txt) $("horsLigne").textContent = txt;
   $("horsLigne").classList.toggle("show", !!txt);
+  if (SOCLE.vue === "wifi") dessinerWifi();
   const d = new Date(); $("clk").textContent = SOCLE.enLigne ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "--:--";
   if (!m) return;
   $("title").textContent = m.titre; document.title = m.titre;
@@ -411,9 +413,26 @@ $("u-send").onclick = () => {
 
 // ---------- réseau Wi-Fi
 const barres = r => { const n = r >= -60 ? 4 : r >= -67 ? 3 : r >= -75 ? 2 : 1; return '<span class="bars">' + [0, 1, 2, 3].map(k => '<i class="' + (k < n ? "on" : "") + '" style="height:' + (4 + 3 * k) + 'px"></i>').join("") + "</span>"; };
-let WOUVERT = "";
+// Changer de réseau (0.31) : la saisie reste sur la page, sans attendre le module ; une recherche ou un envoi pendant une
+// coupure est retenté tout seul.
+const WIFI = {
+  ouvert: null,   // réseau dont la saisie est ouverte ("" : nom saisi à la main, null : aucune)
+  libre: false, nom: "", mdp: "", voir: false,  // réseau ouvert (sans mot de passe) et champs saisis
+  recherche: null, envoi: null,  // demandes en cours
+  erreur: "",     // code HTML de la dernière erreur
+  liste: "", etat: "", minuterie: 0,
+};
+const attendre = ms => new Promise(ok => setTimeout(ok, ms));
 async function chargerWifi() {
-  let w; try { w = await api("/api/wifi"); } catch (e) { return; }
+  clearTimeout(WIFI.minuterie);
+  let w = null; try { w = await api("/api/wifi"); } catch (e) {}
+  if (w) afficherWifi(w);
+  dessinerWifi();
+  const delai = !w ? 4000 : w.travail ? 4000 : w.recherche ? 1500 : 0;
+  clearTimeout(WIFI.minuterie);
+  if (delai) WIFI.minuterie = setTimeout(() => (SOCLE.vue === "wifi" || SOCLE.vue === "reseau") && chargerWifi(), delai);
+}
+function afficherWifi(w) {
   SOCLE.wifi = w;
   const c = !!w.ssid;
   $("w-st").textContent = c ? w.qualite : "non connecté"; $("w-st").className = "cst" + (c ? " ok" : "");
@@ -423,30 +442,117 @@ async function chargerWifi() {
   $("w-nom").textContent = "http://" + w.nom; $("w-ip").textContent = w.ip || "—";
   $("w-bssid").textContent = w.bssid || "—"; $("w-canal").textContent = w.canal || "—"; $("w-mac").textContent = w.mac || "—";
   if (SOCLE.module) $("w-pa").textContent = "« " + SOCLE.module.point_acces + " »";
-  const nets = (w.reseaux || []).slice().sort((a, b) => b.rssi - a.rssi), vus = new Set(), liste = [];
-  nets.forEach(n => { if (n.ssid && !vus.has(n.ssid)) { vus.add(n.ssid); liste.push(n); } });
-  // Pendant une recherche (et après un échec), la liste précédente reste affichée, avec l'état au-dessus.
-  const etat = w.recherche ? '<p class="small" style="margin:0 0 6px">Recherche en cours…</p>' : w.rechercheEchec ? '<p class="small" style="margin:0 0 6px">Recherche échouée, réessayez.</p>' : "";
-  // Mot de passe en cours de saisie : on ne redessine pas la liste (le champ serait vidé).
-  if (!($("w-mdp") && document.activeElement === $("w-mdp"))) $("w-liste").innerHTML = etat + (!liste.length ? (w.recherche ? "" : '<p class="small" style="margin:0">Aucune recherche pour l\'instant.</p>') :
-    liste.map(n => n.ssid === w.ssid ? '<div class="net cur">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="tag">actuel</span></div>' :
-      '<div class="net" data-ssid="' + esc(n.ssid) + '" data-ouvert="' + (n.ouvert ? 1 : 0) + '">' + barres(n.rssi) + '<span class="nm">' + esc(n.ssid) + '</span><span class="db">' + (n.ouvert ? "" : "🔒 ") + n.rssi + "</span></div>" +
-      (WOUVERT === n.ssid ? '<div class="pwrow">' + (n.ouvert ? "" : '<input type="password" id="w-mdp" placeholder="Mot de passe" autocomplete="off">') + '<button class="btn primary" id="w-go" style="margin:0">Connecter</button></div>' : "")).join(""));
-  $("w-dernier").textContent = (w.dernier ? (w.dernierOk ? "✓ " : "⚠ ") + w.dernier + " · " : "") + (w.rechercheA ? "Dernière recherche : " + heureTxt(w.rechercheA) : "");
-  $("w-chercher").disabled = w.recherche || w.travail > 0;
-  if (w.recherche || w.travail) setTimeout(() => (SOCLE.vue === "wifi" || SOCLE.vue === "reseau") && chargerWifi(), w.travail ? 4000 : 1500);
 }
-$("w-chercher").onclick = async () => { if (await post("/api/wifi/scan")) setTimeout(chargerWifi, 1200); };
-$("w-liste").onclick = async e => {
-  if (e.target.id === "w-go") {
-    const p = $("w-mdp") ? $("w-mdp").value : "", cur = SOCLE.wifi && SOCLE.wifi.ssid;
-    if ($("w-mdp") && !p) { toast("Mot de passe nécessaire"); return; }
-    if (!confirm("Connecter le module à « " + WOUVERT + " » ? La page sera coupée quelques secondes ; en cas d'échec, retour automatique à « " + cur + " ».")) return;
-    if (await post("/api/wifi/connect", {ssid: WOUVERT, pass: p}, "Connexion en cours…")) { WOUVERT = ""; setTimeout(chargerWifi, 30000); }
-    return;
+function saisieWifi() {
+  const e = WIFI.envoi, off = e ? " disabled" : "";
+  return '<form class="wsaisie">' +
+    (WIFI.ouvert === "" ? '<label for="w-ssid">Nom du réseau</label><div class="ch"><input type="text" id="w-ssid" maxlength="32" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(WIFI.nom) + '"' + off + "></div>" : "") +
+    (WIFI.libre ? '<p class="small">Réseau ouvert, sans mot de passe.</p>' :
+      '<label for="w-mdp">' + (WIFI.ouvert === "" ? "Mot de passe (vide si le réseau est ouvert)" : "Mot de passe de " + esc(WIFI.ouvert)) + '</label><div class="ch"><input type="' + (WIFI.voir ? "text" : "password") + '" id="w-mdp" maxlength="63" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(WIFI.mdp) + '"' + off + '><button type="button" class="voir" id="w-voir">' + (WIFI.voir ? "Masquer" : "Voir") + "</button></div>") +
+    (!e ? '<button class="btn primary wide" id="w-go">' + (WIFI.erreur ? "Réessayer" : "Connecter le module") + "</button>" :
+      e.recu ? '<button class="btn primary wide" disabled>Connexion en cours…</button>' : '<button type="button" class="btn wide" id="w-non">Annuler l\'envoi</button>') + "</form>";
+}
+// force : redessine même pendant une saisie (les champs sont remplis avec ce qui a été tapé).
+function dessinerWifi(force) {
+  const w = SOCLE.wifi || {}, vus = new Set([w.ssid]), autres = [];
+  (w.reseaux || []).slice().sort((a, b) => b.rssi - a.rssi).forEach(n => { if (n.ssid && !vus.has(n.ssid)) { vus.add(n.ssid); autres.push(n); } });
+  // Le réseau en cours de saisie reste dans la liste même si une nouvelle recherche ne le voit plus.
+  if (WIFI.ouvert && !autres.some(n => n.ssid === WIFI.ouvert)) autres.push({ssid: WIFI.ouvert, ouvert: WIFI.libre});
+  const cherche = !!(WIFI.recherche || w.recherche), saisie = WIFI.ouvert !== null, e = WIFI.envoi, attente = '<span class="wspin"></span>';
+  const ligne = (n, nom) => '<div class="net" data-ssid="' + esc(n.ssid) + '" data-ouvert="' + (n.ouvert ? 1 : 0) + '" aria-expanded="' + (WIFI.ouvert === n.ssid) + '">' + (n.rssi ? barres(n.rssi) : "") +
+    '<span class="nm">' + esc(nom) + "</span>" + (n.rssi ? '<span class="db">' + (n.ouvert ? "" : "🔒 ") + n.rssi + "</span>" : "") + '<span class="chev" aria-hidden="true">›</span></div>' + (WIFI.ouvert === n.ssid ? saisieWifi() : "");
+  const h = (w.ssid ? '<div class="net cur">' + barres(w.rssi) + '<span class="nm">' + esc(w.ssid) + '</span><span class="tag">actuel</span></div>' : "") +
+    (autres.length ? "" : '<p class="small">Aucun autre réseau trouvé pour l\'instant.</p>') + autres.map(n => ligne(n, n.ssid)).join("") + ligne({ssid: ""}, "Autre réseau : saisir son nom");
+  const L = $("w-liste"), f = document.activeElement, dedans = L.contains(f);
+  if (h !== WIFI.liste && (force || !(dedans && f.tagName === "INPUT"))) {
+    WIFI.liste = h; L.innerHTML = h;
+    if (dedans) { const b = $("w-go") || $("w-non"); if (b) b.focus({preventScroll: true}); }
   }
-  const n = e.target.closest(".net[data-ssid]"); if (!n) return;
-  WOUVERT = WOUVERT === n.dataset.ssid ? "" : n.dataset.ssid; await chargerWifi(); if ($("w-mdp")) $("w-mdp").focus();
+  const etat = e ? '<p class="wetat">' + attente + (e.recu ? "Connexion à " + esc(e.ssid) + " en cours… La page peut se couper une minute." : "En attente du module… Le changement partira dès qu'il répond. Gardez cette page ouverte.") + "</p>" :
+    WIFI.erreur ? '<div class="wetat err">' + WIFI.erreur + "</div>" :
+    SOCLE.injoignable ? '<p class="wetat hors">Module injoignable pour l\'instant. ' + (saisie ? "Continuez : votre saisie est gardée." : "Vous pouvez déjà choisir un réseau et taper son mot de passe.") + "</p>" :
+    cherche ? '<p class="wetat">' + attente + "Recherche en cours…</p>" : "";
+  if (etat !== WIFI.etat) { WIFI.etat = etat; $("w-etat").innerHTML = etat; }
+  const b = $("w-chercher");
+  b.classList.toggle("primary", !autres.length && !saisie && !cherche); b.classList.toggle("hide", !!e);
+  b.disabled = cherche || w.travail > 0; b.textContent = cherche ? "Recherche en cours…" : "Rechercher les réseaux";
+  $("w-dernier").textContent = (w.dernier && !WIFI.erreur ? (w.dernierOk ? "✓ " : "⚠ ") + w.dernier + " · " : "") + (w.rechercheA ? "Dernière recherche : " + heureTxt(w.rechercheA) : "");
+}
+// Demande une recherche, puis son résultat ; retente pendant 1 min si la liaison coupe.
+$("w-chercher").onclick = async () => {
+  const r = WIFI.recherche = {}, fin = Date.now() + 60000;
+  let demandee = false, erreur = "Le module n'a pas répondu à la recherche.";
+  WIFI.erreur = ""; dessinerWifi();
+  while (Date.now() < fin) {
+    try {
+      if (!demandee) { await api("/api/wifi/scan", {method: "POST"}); demandee = true; await attendre(1200); }  // « occupé » : une recherche est déjà en cours
+      const w = await api("/api/wifi"); afficherWifi(w);
+      if (!w.recherche) { erreur = w.rechercheEchec ? "La recherche a échoué." : ""; break; }
+      dessinerWifi();
+    } catch (e) { if (e.message === "401") { erreur = ""; break; } }
+    await attendre(1500);
+  }
+  WIFI.recherche = null;
+  if (erreur && !WIFI.envoi) WIFI.erreur = "<b>" + erreur + "</b> Réessayez, ou saisissez le nom du réseau.";
+  dessinerWifi();
+};
+function fermerSaisieWifi() { WIFI.ouvert = null; WIFI.nom = WIFI.mdp = ""; WIFI.voir = false; }
+// Envoie le changement de réseau, puis attend son résultat. Sans réponse, réessaie pendant 2 min : l'état du module est
+// relu avant chaque envoi, car la demande peut être arrivée alors que sa réponse s'est perdue.
+async function envoyerWifi(ssid, pass) {
+  const e = WIFI.envoi = {ssid, recu: false, tente: false}, signature = w => w.dernier + "|" + w.dernierA;
+  let fin = Date.now() + 120000, avant = null, erreur = null;
+  const recu = () => { e.recu = true; fin = Date.now() + 120000; dessinerWifi(true); };
+  WIFI.erreur = ""; dessinerWifi(true);
+  while (WIFI.envoi === e && Date.now() < fin) {
+    try {
+      const w = await api("/api/wifi");
+      if (WIFI.envoi !== e) return;
+      afficherWifi(w);
+      if (avant === null) avant = signature(w);
+      if (!e.recu && e.tente && (w.travail || w.ssid === ssid || signature(w) !== avant)) recu();
+      if (e.recu && !w.travail) {
+        if (w.ssid === ssid) { WIFI.envoi = null; fermerSaisieWifi(); toast("Module connecté à « " + ssid + " »"); dessinerWifi(true); return; }
+        erreur = "<b>Connexion à " + esc(ssid) + " échouée.</b> " + (w.ssid ? "Le module est revenu sur " + esc(w.ssid) + ". " : "") + "Vérifiez le mot de passe, puis réessayez."; break;
+      }
+      if (!e.recu) {
+        e.tente = true;
+        const r = await api("/api/wifi/connect?ssid=" + encodeURIComponent(ssid) + "&pass=" + encodeURIComponent(pass), {method: "POST"});
+        if (WIFI.envoi !== e) return;
+        if (r.ok !== false) recu();
+        else { e.tente = false; if (r.error !== "occupé") { erreur = "<b>Demande refusée :</b> " + esc(r.error || "raison inconnue") + "."; break; } }
+      }
+    } catch (x) { if (x.message === "401") { erreur = "<b>Connexion nécessaire.</b> Entrez le mot de passe du module, puis réessayez."; break; } }
+    await attendre(2000);
+  }
+  if (WIFI.envoi !== e) return;
+  WIFI.envoi = null;
+  WIFI.erreur = erreur || "<b>Le module n'a pas répondu en 2 min.</b> Le changement n'est donc pas confirmé. Réessayez, ou passez par son propre Wi-Fi.<details><summary>Voir les étapes</summary><ol><li>Approchez-vous du module. Son Wi-Fi « " +
+    esc(SOCLE.module ? SOCLE.module.point_acces : "…-Setup") + " » apparaît quand il a perdu son réseau depuis environ 5 min.</li><li>Rejoignez ce Wi-Fi depuis les réglages du téléphone.</li><li>Ouvrez http://192.168.4.1 et choisissez le réseau.</li></ol></details>";
+  dessinerWifi(true);
+}
+$("w-liste").oninput = e => { if (e.target.id === "w-mdp") WIFI.mdp = e.target.value; else if (e.target.id === "w-ssid") WIFI.nom = e.target.value; };
+$("w-liste").onclick = e => {
+  if (e.target.id === "w-voir") { WIFI.voir = !WIFI.voir; dessinerWifi(true); return; }
+  if (e.target.id === "w-non") {
+    toast(WIFI.envoi.tente ? "Envoi arrêté ; le module a peut-être déjà reçu la demande" : "Envoi annulé");
+    WIFI.envoi = null; dessinerWifi(true); return;
+  }
+  const n = e.target.closest(".net[data-ssid]"); if (!n || WIFI.envoi) return;
+  const s = n.dataset.ssid, fermer = WIFI.ouvert === s;
+  fermerSaisieWifi(); WIFI.erreur = "";
+  if (!fermer) { WIFI.ouvert = s; WIFI.libre = n.dataset.ouvert === "1"; }
+  dessinerWifi(true);
+  const c = $("w-ssid") || $("w-mdp"); if (c) c.focus();
+};
+$("w-liste").onsubmit = e => {
+  e.preventDefault();
+  const ssid = WIFI.ouvert || WIFI.nom.trim(), pass = WIFI.libre ? "" : WIFI.mdp, cur = SOCLE.wifi && SOCLE.wifi.ssid;
+  if (WIFI.envoi) return;
+  if (!ssid) { toast("Nom du réseau nécessaire"); return; }
+  if (WIFI.ouvert && !WIFI.libre && !pass) { toast("Mot de passe nécessaire"); return; }
+  if (ssid === cur) { toast("Le module est déjà sur ce réseau"); return; }
+  SOCLE.demander("Connecter le module à « " + ssid + " » ? La page sera coupée quelques secondes ; en cas d'échec, " + (cur ? "retour automatique à « " + cur + " »." : "retour automatique à l'ancien réseau."), () => envoyerWifi(ssid, pass));
 };
 $("w-oublier").onclick = () => { if (confirm("Oublier ce réseau ? Le module redémarre sur son point d'accès : il ne sera plus joignable à distance.")) post("/api/wifi/oublier", null, "Réseau oublié : le module redémarre"); };
 
@@ -696,12 +802,13 @@ function demoApi(chemin, opt) {
     "/api/module": {nom: "demo", titre: "Démonstration", version: "1.0.0", variante: "complet", point_acces: "Demo-Setup", uptime: 108000, raison: "mise à jour", demarrages: 14, tas: 168000, tas_min: 121000, tas_total: 290000, bloc: 98000, auth: D.auth, connecte: !D.auth || !!D.cx, sessions: D.auth ? 3 : 0, wifi: {ssid: "Livebox-Maison", rssi: -63}, mqtt: {actif: D.mq.actif, connecte: D.mq.connecte}, maj: {derniere: "1.1.0"}, meteo: D.me},
     "/api/meteo": D.me,
     "/api/maj": {version: "1.0.0", variante: "complet", depot: "fquillerier/esp32-socle", min: "0.1.0", etat: "", progression: -1, derniere: "1.1.0", verifieA: now - 3600, erreur: ""},
-    "/api/wifi": {ssid: "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
+    "/api/wifi": {ssid: D.ssid || "Livebox-Maison", rssi: -63, qualite: "bon", bssid: "A4:3E:51:00:11:7C", canal: 6, ip: "192.168.1.43", mac: "D4:8A:FC:4F:B7:D8", nom: "demo.local", recherche: false, rechercheA: now - 12, travail: 0, dernier: "", dernierOk: true, dernierA: 0,
       reseaux: [{ssid: "Livebox-Maison", rssi: -63, ouvert: false}, {ssid: "Livebox-Maison-Ext", rssi: -66, ouvert: false}, {ssid: "FreeWifi_secure", rssi: -74, ouvert: false}, {ssid: "Voisin-5G", rssi: -83, ouvert: false}]},
     "/api/mqtt": D.mq,
     "/api/journal": [{n: 1, t: "S", e: now - 108000, ms: 120, d: 14, x: "Démarrage n°14, cause : mise à jour"}, {n: 2, t: "S", e: now - 107990, ms: 4100, d: 14, x: "Wi-Fi connecté à « Livebox-Maison », -63 dBm (bon)"}, {n: 3, t: "E", e: now - 5400, ms: 0, d: 14, x: "MQTT : serveur injoignable"}],
   };
   if (opt && opt.method === "POST") {
+    if (p === "/api/wifi/connect") D.ssid = q.get("ssid");
     if (p === "/api/securite") { D.auth = true; D.cx = true; }
     if (p === "/api/meteo") Object.assign(D.me, {actif: q.get("actif") === "1", ville: q.get("ville"), lat: q.get("lat"), lon: q.get("lon")});
     return Promise.resolve({ok: true});
