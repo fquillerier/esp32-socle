@@ -24,6 +24,9 @@ static const uint32_t APRES_DEMARRAGE_MS = 20000UL;
 // Version spéciale mémorisée avant le redémarrage : « la dernière publiée » (Home Assistant).
 static const char* const DERNIERE = "derniere";
 
+// Assez de mémoire pour installer sans redémarrer ? 120 Ko libres et 80 Ko d'un bloc (0.25.2).
+static bool memoireSuffisante() { return ESP.getFreeHeap() >= 120UL * 1024 && ESP.getMaxAllocHeap() >= 80UL * 1024; }
+
 // Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
 static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
     const char* cle = noyau().identite().clePublique;
@@ -113,6 +116,9 @@ void Maj::telecharger(Maj& m) {
         return;
     }
     activite("téléchargement d'une version");
+    // Mémoire libre à chaque étape, en une ligne à la fin : pour savoir ce qui la consomme.
+    uint32_t memDepart = ESP.getFreeHeap(), memConnexion = 0, memBas = memDepart, minAvant = ESP.getMinFreeHeap();
+    int pctBas = 0;
     WiFiClientSecure client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
     client.setTimeout(15);
@@ -142,6 +148,9 @@ void Maj::telecharger(Maj& m) {
                              : "GitHub a répondu " + String(code));
             break;
         }
+        memBas = ESP.getFreeHeap();
+        // Plus bas pendant la connexion chiffrée, s'il est descendu sous celui d'avant ; sinon, la valeur actuelle.
+        memConnexion = ESP.getMinFreeHeap() < minAvant ? ESP.getMinFreeHeap() : memBas;
         int taille = http.getSize();
         if (taille <= 0 || !Update.begin(taille, U_FLASH)) {
             m.echec("pas de place pour " + String(taille) + " octets");
@@ -156,6 +165,11 @@ void Maj::telecharger(Maj& m) {
         uint32_t derniereDonnee = millis();
         bool fluxOk = true;
         while (fait < taille) {
+            uint32_t libre = ESP.getFreeHeap();
+            if (libre < memBas) {
+                memBas = libre;
+                pctBas = m.pct_;
+            }
             size_t dispo = flux->available();
             if (dispo) {
                 int n = flux->readBytes(tampon, dispo > sizeof(tampon) ? sizeof(tampon) : dispo);
@@ -203,6 +217,9 @@ void Maj::telecharger(Maj& m) {
         ok = true;
     } while (false);
     http.end();
+    noyau().journal(
+        'S', "Installation : mémoire %u Ko, connexion %u, téléchargement %u (à %d %%), pile libre %u octets",
+        memDepart / 1024, memConnexion / 1024, memBas / 1024, pctBas, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
     if (ok) {
         strlcpy(m.etat_, "fait", sizeof(m.etat_));
         m.pct_ = 100;
@@ -231,16 +248,14 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
     int cmp = compareVersions(ver.c_str(), actuelle);
     if (cmp <= 0 && !force) return "pas plus récente";
     if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
-    // Toujours sur une mémoire neuve : sauf juste après un démarrage, le module redémarre puis installe cette version
-    // dès la vérification qui suit (20 s). Le 17/12, chaque téléchargement lancé juste après un démarrage a réussi,
-    // tous les autres ont échoué (mémoire morcelée, Wi-Fi perdu en plein téléchargement, plantage).
-    // 0.25.1 : seulement si la mémoire le demande ou si une installation sans redémarrage vient d'échouer.
+    // Redémarrage avant d'installer seulement si la mémoire le demande ou si une installation sans redémarrage vient
+    // d'échouer (0.25.1). Pas systématique : le 23/12, une installation lancée 2 min après un démarrage est descendue
+    // à 12 Ko, autant que les autres. C'est la consommation pendant le téléchargement qu'il faut réduire.
     // 0.25.2 : seuils relevés à 120 Ko libres et 80 Ko d'un bloc : le 20/12, le spa (130 Ko, bloc 71 Ko) est
     // descendu à 3 Ko pendant le téléchargement, 97 réservations refusées ; la mise à jour est passée de justesse.
     uint32_t libre = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-    bool memoireJuste = libre < 120UL * 1024 || bloc < 80UL * 1024;
     direct_ = false;
-    if (!redemarre_ && millis() > 5UL * 60 * 1000 && !memoireJuste && !echecDirect_) {
+    if (!redemarre_ && millis() > 5UL * 60 * 1000 && memoireSuffisante() && !echecDirect_) {
         direct_ = true;
         noyau().journal('S', "%s : installation de %s sans redémarrage (mémoire %u Ko, bloc %u Ko)", qui, ver.c_str(),
                         libre / 1024, bloc / 1024);
@@ -267,7 +282,7 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
                     ver.c_str(), actuelle);
     TaskHandle_t h = nullptr;
     web().occuper(true);  // pendant le téléchargement, le serveur web refuse les requêtes lourdes
-    if (xTaskCreatePinnedToCore(executer, "maj", 16384, nullptr, 1, &h, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(executer, "maj", 12288, nullptr, 1, &h, 0) != pdPASS) {
         web().occuper(false);
         strlcpy(etat_, "erreur: démarrage impossible", sizeof(etat_));
         pct_ = -1;
@@ -279,11 +294,12 @@ std::string Maj::installer(const String& url, const String& shaIn, const String&
 
 void Maj::installerDerniere(const char* qui) {
     if (tache_ || verifEnCours_) return;
-    // Juste après un démarrage, la mémoire est neuve : lecture du manifeste 20 s après le démarrage, puis
-    // installation. Sinon : redémarrage d'abord, comme pour une version choisie dans l'application.
-    if (millis() < 5UL * 60 * 1000) {
+    // Mémoire suffisante ou démarrage récent : lecture du manifeste, puis installation. Sinon : redémarrage d'abord,
+    // comme pour une version choisie dans l'application.
+    bool recent = millis() < 5UL * 60 * 1000;
+    if (recent || (memoireSuffisante() && !echecDirect_)) {
         apresDemarrage_ = DERNIERE;
-        redemarre_ = true;
+        redemarre_ = recent;
         noyau().journal('W', "%s : installation de la dernière version", qui);
         return;
     }
