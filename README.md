@@ -10,7 +10,7 @@ socle fournit le reste, identique partout :
 | Noyau | identité, journal (survit aux redémarrages et coupures), heure, réglages, tâches planifiées, redémarrage propre | ✅ 0.1 |
 | Boucle | automate : étapes nommées et chronométrées (`socle::etape`), chien de garde réarmé seulement par un tour complet ; une étape lente est notée au journal, celle qui fige le module aussi | ✅ 0.29 |
 | Textes | catalogue des textes, français ; l'anglais s'ajoutera sans toucher au code | ✅ 0.1 |
-| Réseau | point d'accès de configuration non bloquant, nom `.local`, recherche des réseaux, changement avec retour sur l'ancien | ✅ 0.2 |
+| Réseau | point d'accès de configuration non bloquant, nom `.local`, recherche des réseaux, changement avec retour sur l'ancien ; page qui garde la saisie et réessaie seule pendant une coupure (0.31) | ✅ 0.2 |
 | Web | serveur, application compressée, mot de passe, API, journal | ✅ 0.2 |
 | Mise à jour | en ligne depuis GitHub (SHA-256), automatique, versions complète et légère, version antérieure, envoi d'un fichier | ✅ 0.3 |
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements | ✅ 0.4 |
