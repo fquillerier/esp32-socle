@@ -24,6 +24,7 @@
 #include "https.h"
 #include "journal.h"
 #include "noyau.h"
+#include "reseau.h"
 
 namespace socle {
 
@@ -234,6 +235,7 @@ void Surveillance::boucle() {
     static bool premier = true;  // premier contrôle 1 min après le démarrage
     static bool attente = false;
     static ControleBox box;
+    static QualiteLiaison qualite;
     static uint8_t echecsConnexion = 0, echecsHttp = 0, memoireBasse = 0;
     static bool debut = true, attenteHttp = false, relance = false;
     static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0, attenteHttpMs = 0, pingMs = 0, relanceMs = 0;
@@ -309,6 +311,7 @@ void Surveillance::boucle() {
         return;
     }
     if (WiFi.status() != WL_CONNECTED) {
+        qualite.vider();  // nouvelle connexion : à juger de nouveau
         attente = false;  // les échecs du contrôle de la box restent comptés : la relance du Wi-Fi passe par ici
         // Le réseau rouvre le point d'accès de réglage ; s'il ne revient pas en 30 min et que personne n'est en
         // train de régler, on redémarre (certaines pertes ne se rattrapent qu'ainsi).
@@ -356,6 +359,19 @@ void Surveillance::boucle() {
             noyau().journal('E', "Contrôle réseau : %d/%u réponses de la box · Wi-Fi %d dBm, canal %d%s", recus,
                             ControleBox::PINGS, (int)WiFi.RSSI(), (int)WiFi.channel(),
                             action == ControleBox::RELANCER_WIFI ? ", relance du Wi-Fi" : "");
+        // Les pertes durent malgré la connexion : mode simplifié, une seule fois par réseau, avant toute relance.
+        bool jugee = !qualite.aJuger();
+        bool pertes = qualite.noter(recus, ControleBox::PINGS);
+        unsigned essais = qualite.nombre() * ControleBox::PINGS, reponses = essais - qualite.perdus();
+        if (action != ControleBox::REDEMARRER && pertes && reseau().simplifier()) {
+            noyau().journal('W', "Contrôle réseau : %u réponses sur %u, passage en mode simplifié (802.11g)", reponses,
+                            essais);
+            qualite.vider();
+            return;
+        }
+        if (!jugee && !qualite.aJuger())
+            noyau().journal(pertes ? 'W' : 'S', "Contrôle réseau : %u réponses sur %u depuis la connexion, mode %s",
+                            reponses, essais, reseau().simple() ? "simplifié" : "normal");
         if (action == ControleBox::REDEMARRER) {
             noyau().redemarrer("surveillance : réseau injoignable depuis environ 30 min");
         } else if (action == ControleBox::RELANCER_WIFI) {
@@ -365,7 +381,8 @@ void Surveillance::boucle() {
             return;
         }
     }
-    if (box.mauvais() && !attente && g_fini && maintenant - pingMs > ControleBox::REESSAI_MS) {
+    if ((box.mauvais() || (box.arme() && qualite.aJuger())) && !attente && g_fini &&
+        maintenant - pingMs > ControleBox::REESSAI_MS) {
         lancerPing();
         attente = true;
         pingMs = maintenant;
