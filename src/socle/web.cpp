@@ -124,6 +124,8 @@ void Web::demarrer(uint16_t port) {
         const String& u = serveur_->uri();
         g_requeteMs = millis();
         automate().detail(u.c_str());
+        // Mode installation : les routes de l'appareil n'existent pas ; sans cela, elles recevraient la page.
+        if (occupe_ && u.startsWith("/api/")) return repondreOccupe();
         // Écran d'accueil (iPhone, Android) : manifeste et icône. Sans eux, iOS demande plusieurs icônes au
         // lancement et recevait chaque fois la page entière (50 Ko) : la page elle-même pouvait ne pas s'ouvrir.
         if (u == "/manifest.webmanifest") {
@@ -287,11 +289,8 @@ void Web::installer(const Route& r) {
         if (m != HTTP_GET && !depuisApplication()) return;
         if (occupe_) {
             const String& u = serveur_->uri();
-            if (!u.startsWith("/api/maj") && u != "/api/module" && u != "/api/vie" && u != "/api/connexion") {
-                serveur_->send(503, "application/json",
-                               "{\"ok\":false,\"occupe\":true,\"error\":\"mise à jour en cours\"}");
-                return;
-            }
+            if (!u.startsWith("/api/maj") && u != "/api/module" && u != "/api/vie" && u != "/api/connexion")
+                return repondreOccupe();
         }
         g_requeteMs = millis();
         activite(serveur_->uri().c_str());
@@ -299,6 +298,10 @@ void Web::installer(const Route& r) {
         g();
         activite("");
     });
+}
+
+void Web::repondreOccupe() {
+    serveur_->send(503, "application/json", "{\"ok\":false,\"occupe\":true,\"error\":\"mise à jour en cours\"}");
 }
 
 void Web::application(const uint8_t* gz, size_t taille) {

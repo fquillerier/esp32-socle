@@ -21,13 +21,14 @@ namespace socle {
 static Maj g_maj;
 Maj& maj() { return g_maj; }
 
-// Après un redémarrage demandé pour installer : 20 s pour que le Wi-Fi et l'heure soient là.
+// Mode installation : 20 s pour que le Wi-Fi et l'heure soient là, et 10 min au plus en tout.
 static const uint32_t APRES_DEMARRAGE_MS = 20000UL;
+static const uint32_t INSTALLATION_MAX_MS = 600000UL;
 // Version spéciale mémorisée avant le redémarrage : « la dernière publiée » (Home Assistant).
 static const char* const DERNIERE = "derniere";
-
-// Assez de mémoire pour installer sans redémarrer ? 120 Ko libres et 80 Ko d'un bloc (0.25.2).
-static bool memoireSuffisante() { return ESP.getFreeHeap() >= 120UL * 1024 && ESP.getMaxAllocHeap() >= 80UL * 1024; }
+// Réglage « maj_echec » : écrit au début du mode installation, remplacé par la cause d'un échec, effacé si tout va
+// bien. Un démarrage normal qui trouve encore INTERROMPUE suit donc un plantage ou une coupure de courant.
+static const char* const INTERROMPUE = "interrompue";
 
 // Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
 // Renvoie "" si elle est bonne. Une vérification impossible (mémoire) refuse aussi le fichier, avec sa vraie cause.
@@ -65,15 +66,28 @@ void Maj::demarrer(const char* versionMin) {
     ver_.reserve(24);
     sig_.reserve(160);
     derniere_.reserve(24);
-    derniereUrl_.reserve(192);
-    derniereSha_.reserve(72);
     erreurVerif_.reserve(200);
-    apresDemarrage_ = noyau().reglagesSocle().getString("maj_apres", "");
-    if (apresDemarrage_.length()) {
-        noyau().reglagesSocle().remove("maj_apres");
-        redemarre_ = true;
+    Preferences& p = noyau().reglagesSocle();
+    apresDemarrage_ = p.getString("maj_apres", "");
+    installation_ = apresDemarrage_.length() > 0;
+    if (installation_) {
+        p.putString("maj_echec", INTERROMPUE);
+        p.remove("maj_apres");  // une seule tentative : quoi qu'il arrive, le démarrage suivant est normal
+        web().occuper();
+        noyau().journal('S',
+                        "Mode installation : seuls le Wi-Fi et la mise à jour tournent (mémoire %u Ko, bloc %u Ko)",
+                        ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+    } else {
+        String cause = p.getString("maj_echec", "");
+        if (cause.length()) {
+            p.remove("maj_echec");
+            bool interrompue = cause == INTERROMPUE;
+            if (interrompue) cause = String("module arrêté en cours de route (") + noyau().raisonDemarrage() + ")";
+            noterEchec(cause);
+            if (interrompue) noyau().journal('E', "Installation échouée : %s", cause.c_str());
+        }
     }
-    noyau().reglagesSocle().remove("maj_auto");  // réglage d'avant 0.20 : plus d'installation automatique
+    p.remove("maj_auto");  // réglage d'avant 0.20 : plus d'installation automatique
     routes();
 }
 
@@ -82,11 +96,17 @@ static bool lireTexte(const String& url, std::string& sortie, String& erreur) {
     return lireHttps(url, sortie, erreur, "GitHub");
 }
 
-void Maj::echec(const String& pourquoi) {
-    snprintf(etat_, sizeof(etat_), "erreur: %s", pourquoi.c_str());
+void Maj::noterEchec(const String& pourquoi) {
+    snprintf(etat_, sizeof(etat_), "erreur: Installation échouée : %s", pourquoi.c_str());
     pct_ = -1;
-    noyau().journal('E', "Mise à jour échouée : %s", pourquoi.c_str());
-    if (direct_) echecDirect_ = true;
+}
+
+// Retour à la version en place, en marche normale : la cause est gardée pour y être affichée.
+void Maj::echec(const String& pourquoi) {
+    noterEchec(pourquoi);
+    noyau().journal('E', "Installation échouée : %s", pourquoi.c_str());
+    noyau().reglagesSocle().putString("maj_echec", pourquoi);
+    noyau().redemarrer("installation échouée, retour à la marche normale", 1500);
 }
 
 // Corps du téléchargement : chaque sortie est un simple « return », pour que les objets locaux (dont le jeton des
@@ -95,8 +115,6 @@ void Maj::echec(const String& pourquoi) {
 // redémarrage.
 void Maj::executer(void*) {
     telecharger(g_maj);
-    g_maj.tache_ = nullptr;
-    web().occuper(false);
     vTaskDelete(NULL);
 }
 
@@ -119,29 +137,27 @@ static int ouvrir(HTTPClient& http, WiFiClientSecure& client, const String& url,
 }
 
 void Maj::telecharger(Maj& m) {
-    // Version choisie dans l'application : l'adresse et l'empreinte viennent du manifeste de cette version.
-    if (!m.url_.length()) {
-        std::string doc;
-        String err;
-        bool lu = false;
-        for (int essai = 0; essai < 3 && !lu; essai++) {
-            if (essai) vTaskDelay(pdMS_TO_TICKS(3000));
-            lu = lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err);
-        }
-        if (!lu) {
-            m.echec("manifeste de la version " + m.ver_ + " : " + err);
-            return;
-        }
-        m.url_ = jsonLireTexte(doc, variante(), "url").c_str();
-        m.sha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
-        m.sha_.toLowerCase();
-        m.sig_ = jsonLireTexte(doc, variante(), "sig").c_str();
-        if (!m.url_.startsWith(prefixe() + "v" + m.ver_ + "/") || m.url_.indexOf("..") >= 0 || m.sha_.length() != 64) {
-            m.echec("manifeste de la version " + m.ver_ + " invalide");
-            return;
-        }
+    // L'adresse, l'empreinte et la signature viennent du manifeste de la version.
+    std::string doc;
+    String err;
+    bool lu = false;
+    for (int essai = 0; essai < 3 && !lu; essai++) {
+        if (essai) vTaskDelay(pdMS_TO_TICKS(3000));
+        lu = lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err);
     }
-    // Pas de ligne « téléchargement » : installer() a déjà écrit « mise à jour vers … ».
+    if (!lu) {
+        m.echec("manifeste de la version " + m.ver_ + " : " + err);
+        return;
+    }
+    m.url_ = jsonLireTexte(doc, variante(), "url").c_str();
+    m.sha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
+    m.sha_.toLowerCase();
+    m.sig_ = jsonLireTexte(doc, variante(), "sig").c_str();
+    if (!m.url_.startsWith(prefixe() + "v" + m.ver_ + "/") || m.url_.indexOf("..") >= 0 || m.sha_.length() != 64) {
+        m.echec("manifeste de la version " + m.ver_ + " invalide");
+        return;
+    }
+    // Pas de ligne « téléchargement » : lancer() a déjà écrit « mise à jour vers … ».
     JetonTls jeton(90000);
     if (!jeton.ok()) {
         m.echec("une autre connexion chiffrée est en cours, réessayez dans une minute");
@@ -250,92 +266,55 @@ void Maj::telecharger(Maj& m) {
         'S', "Installation : mémoire %u Ko, connexion %u, téléchargement %u (à %d %%), pile libre %u octets",
         memDepart / 1024, memConnexion / 1024, memBas / 1024, pctBas, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
     if (ok) {
+        noyau().reglagesSocle().remove("maj_echec");
         strlcpy(m.etat_, "fait", sizeof(m.etat_));
         m.pct_ = 100;
         noyau().redemarrer(("mise à jour vers " + m.ver_).c_str(), 1500);  // laisse l'application voir "fait"
     }
 }
 
-std::string Maj::installer(const String& url, const String& shaIn, const String& verIn, bool force, const char* qui) {
-    String sha = shaIn, ver = verIn;
-    sha.toLowerCase();
+std::string Maj::installer(const String& verIn, bool force, const char* qui) {
+    String ver = verIn;
     if (ver.startsWith("v")) ver = ver.substring(1);
     bool verOk = ver.length() > 0 && ver.length() < 16 && isdigit((unsigned char)ver[0]);
     for (size_t i = 0; verOk && i < ver.length(); i++) verOk = isdigit((unsigned char)ver[i]) || ver[i] == '.';
     if (!verOk) return "version invalide";
-    if (tache_) return "mise à jour déjà en cours";
-    // Sans adresse : celle du manifeste de la version (lu par la tâche). Avec : elle doit appartenir à la version
-    // publiée correspondante, dans le dépôt de l'appareil.
-    if (url.length()) {
-        String p = prefixe() + "v" + ver + "/";
-        if (!url.startsWith(p) || url.indexOf("..") >= 0) return "adresse refusée";
-        bool shaOk = sha.length() == 64;
-        for (size_t i = 0; shaOk && i < sha.length(); i++) shaOk = isxdigit((unsigned char)sha[i]);
-        if (!shaOk) return "empreinte invalide";
-    }
+    if (compareVersions(ver.c_str(), noyau().identite().version) <= 0 && !force) return "pas plus récente";
+    if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
+    return preparer(ver, qui);
+}
+
+void Maj::installerDerniere(const char* qui) {
+    std::string r = preparer(DERNIERE, qui);
+    if (!r.empty()) noyau().journal('E', "%s : installation impossible, %s", qui, r.c_str());
+}
+
+// Toujours un redémarrage, en mode installation : tout le reste arrêté, la mémoire est libre et d'un seul tenant. Avant
+// 0.36, l'appareil redémarrait en marche normale : le 24/12, Home Assistant actif ne laissait qu'un bloc de 37 Ko.
+std::string Maj::preparer(const String& ver, const char* qui) {
+    if (installation_) return "mise à jour déjà en cours";
+    if (!noyau().reglagesSocle().putString("maj_apres", ver)) return "réglage non enregistré";
+    noyau().journal('W', "%s : redémarrage pour installer %s (mémoire %u Ko, bloc %u Ko)", qui,
+                    ver == DERNIERE ? "la dernière version" : ver.c_str(), ESP.getFreeHeap() / 1024,
+                    ESP.getMaxAllocHeap() / 1024);
+    strlcpy(etat_, "redemarrage", sizeof(etat_));
+    noyau().redemarrer("mode installation", 1500);
+    return "";
+}
+
+void Maj::lancer(const String& ver) {
     const char* actuelle = noyau().identite().version;
     int cmp = compareVersions(ver.c_str(), actuelle);
-    if (cmp <= 0 && !force) return "pas plus récente";
-    if (compareVersions(ver.c_str(), versionMin_) < 0) return "trop ancienne (pas de mise à jour en ligne)";
-    // Redémarrage avant d'installer seulement si la mémoire le demande ou si une installation sans redémarrage vient
-    // d'échouer (0.25.1). Pas systématique : le 23/12, une installation lancée 2 min après un démarrage est descendue
-    // à 12 Ko, autant que les autres. C'est la consommation pendant le téléchargement qu'il faut réduire.
-    // 0.25.2 : seuils relevés à 120 Ko libres et 80 Ko d'un bloc : le 20/12, le spa (130 Ko, bloc 71 Ko) est
-    // descendu à 3 Ko pendant le téléchargement, 97 réservations refusées ; la mise à jour est passée de justesse.
-    uint32_t libre = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-    direct_ = false;
-    if (!redemarre_ && millis() > 5UL * 60 * 1000 && memoireSuffisante() && !echecDirect_) {
-        direct_ = true;
-        noyau().journal('S', "%s : installation de %s sans redémarrage (mémoire %u Ko, bloc %u Ko)", qui, ver.c_str(),
-                        libre / 1024, bloc / 1024);
-    } else if (!redemarre_ && millis() > 5UL * 60 * 1000) {
-        noyau().reglagesSocle().putString("maj_apres", ver);
-        noyau().journal('W', "%s : redémarrage, puis installation de %s (mémoire %u Ko, bloc %u Ko%s)", qui,
-                        ver.c_str(), libre / 1024, bloc / 1024, echecDirect_ ? ", après un échec" : "");
-        strlcpy(etat_, "redemarrage", sizeof(etat_));
-        noyau().redemarrer("mise à jour : mémoire à remettre d'un seul tenant", 1500);
-        return "";
-    }
-    // Avec une clé de signature, l'adresse, l'empreinte et la signature viennent toujours du manifeste.
-    bool signe = noyau().identite().clePublique != nullptr;
-    url_ = signe ? String() : url;
-    sha_ = signe ? String() : sha;
-    sig_ = "";
     ver_ = ver;
     strlcpy(etat_, "telechargement", sizeof(etat_));
     pct_ = 0;
-    noyau().journal('W', "%s : %s %s (installée : %s)", qui,
+    noyau().journal('W', "Installation : %s %s (installée : %s)",
                     cmp > 0    ? "mise à jour vers"
                     : cmp == 0 ? "réinstallation de"
                                : "retour à",
                     ver.c_str(), actuelle);
-    TaskHandle_t h = nullptr;
-    web().occuper(true);  // pendant le téléchargement, le serveur web refuse les requêtes lourdes
-    if (xTaskCreatePinnedToCore(executer, "maj", 12288, nullptr, 1, &h, 0) != pdPASS) {
-        web().occuper(false);
-        strlcpy(etat_, "erreur: démarrage impossible", sizeof(etat_));
-        pct_ = -1;
-        return "démarrage impossible";
-    }
-    tache_ = h;
-    return "";
-}
-
-void Maj::installerDerniere(const char* qui) {
-    if (tache_ || verifEnCours_) return;
-    // Mémoire suffisante ou démarrage récent : lecture du manifeste, puis installation. Sinon : redémarrage d'abord,
-    // comme pour une version choisie dans l'application.
-    bool recent = millis() < 5UL * 60 * 1000;
-    if (recent || (memoireSuffisante() && !echecDirect_)) {
-        apresDemarrage_ = DERNIERE;
-        redemarre_ = recent;
-        noyau().journal('W', "%s : installation de la dernière version", qui);
-        return;
-    }
-    noyau().reglagesSocle().putString("maj_apres", DERNIERE);
-    noyau().journal('W', "%s : redémarrage, puis installation de la dernière version", qui);
-    strlcpy(etat_, "redemarrage", sizeof(etat_));
-    noyau().redemarrer("mise à jour demandée par Home Assistant", 1500);
+    if (xTaskCreatePinnedToCore(executer, "maj", 12288, nullptr, 1, nullptr, 0) != pdPASS)
+        echec("démarrage impossible");
 }
 
 void Maj::lireManifeste() {
@@ -348,8 +327,6 @@ void Maj::lireManifeste() {
         return;
     }
     derniere_ = jsonLireTexte(doc, nullptr, "version").c_str();
-    derniereUrl_ = jsonLireTexte(doc, variante(), "url").c_str();
-    derniereSha_ = jsonLireTexte(doc, variante(), "sha256").c_str();
     erreurVerif_ = derniere_.length() ? "" : "manifeste illisible";
 }
 
@@ -358,51 +335,37 @@ void Maj::lireManifeste() {
 void Maj::tacheVerif(void*) {
     g_maj.lireManifeste();
     g_maj.verifFaite_ = true;
-    g_maj.verifEnCours_ = false;
     vTaskDelete(NULL);
 }
 
 void Maj::boucle() {
+    if (!installation_ || fini_) return;
     uint32_t maintenant = millis();
+    if (maintenant >= INSTALLATION_MAX_MS) {
+        fini_ = true;
+        if (strcmp(etat_, "fait") != 0) echec("plus de 10 minutes");
+        return;
+    }
     if (verifFaite_) {
         verifFaite_ = false;
         decider();
     }
-    if (tache_ || verifEnCours_ || !reseau().connecte()) return;
-    // Installation demandée avant un redémarrage : 20 s après le démarrage, sur une mémoire neuve.
-    if (apresDemarrage_.length() && maintenant >= APRES_DEMARRAGE_MS && apresDemarrage_ != DERNIERE) {
-        String v = apresDemarrage_;
-        apresDemarrage_ = "";
-        // Sans adresse : la tâche lit le manifeste de cette version (adresse, empreinte, signature).
-        std::string r = installer("", "", v, true, "Mise à jour demandée");
-        if (!r.empty()) noyau().journal('E', "Mise à jour demandée (%s) impossible : %s", v.c_str(), r.c_str());
-        redemarre_ = false;  // une seule installation « après redémarrage » ; les suivantes redémarreront de nouveau
-        return;
-    }
-    // Lecture du manifeste de la dernière version : seulement à la demande (bouton, Home Assistant).
-    bool derniere = apresDemarrage_ == DERNIERE && maintenant >= APRES_DEMARRAGE_MS;
-    if (!aVerifier_ && !derniere) return;
-    aVerifier_ = false;
-    verifEnCours_ = true;
-    if (xTaskCreatePinnedToCore(tacheVerif, "majverif", 12288, nullptr, 1, nullptr, 0) != pdPASS) verifEnCours_ = false;
+    if (!apresDemarrage_.length() || maintenant < APRES_DEMARRAGE_MS || !reseau().connecte()) return;
+    String v = apresDemarrage_;
+    apresDemarrage_ = "";
+    if (v != DERNIERE) return lancer(v);
+    if (xTaskCreatePinnedToCore(tacheVerif, "majverif", 12288, nullptr, 1, nullptr, 0) != pdPASS)
+        echec("démarrage impossible");
 }
 
+// Home Assistant a demandé « la dernière » : installée si elle est plus récente.
 void Maj::decider() {
     const char* actuelle = noyau().identite().version;
-    // Home Assistant a demandé « la dernière » avant le redémarrage : installée si elle est plus récente.
-    if (apresDemarrage_ == DERNIERE) {
-        apresDemarrage_ = "";
-        if (!derniere_.length()) {
-            noyau().journal('E', "Mise à jour demandée : %s", erreurVerif_.c_str());
-        } else if (compareVersions(derniere_.c_str(), actuelle) > 0) {
-            std::string r = installer(derniereUrl_, derniereSha_, derniere_, false, "Home Assistant");
-            if (!r.empty()) noyau().journal('E', "Mise à jour demandée impossible : %s", r.c_str());
-        } else {
-            noyau().journal('S', "Mise à jour demandée : %s est déjà la dernière version", actuelle);
-        }
-        redemarre_ = false;
-    }
-    // Vérification à la demande : on note seulement la dernière version (rien n'est installé tout seul).
+    if (!derniere_.length()) return echec(erreurVerif_);
+    if (compareVersions(derniere_.c_str(), actuelle) > 0) return lancer(derniere_);
+    noyau().journal('S', "Mise à jour demandée : %s est déjà la dernière version", actuelle);
+    noyau().reglagesSocle().remove("maj_echec");
+    noyau().redemarrer("déjà à jour, retour à la marche normale", 1500);
 }
 
 std::string Maj::jsonEtat() const {
@@ -418,7 +381,7 @@ void Maj::routes() {
     Web& w = web();
     w.route("/api/maj", HTTP_GET, [this, &w] { w.json(jsonEtat()); });
     w.route("/api/maj/installer", HTTP_POST, [this, &w] {
-        std::string r = installer(w.arg("url"), w.arg("sha"), w.arg("ver"), w.arg("force") == "1", "Application");
+        std::string r = installer(w.arg("ver"), w.arg("force") == "1", "Application");
         if (!r.empty()) return w.erreur(r.c_str());
         w.ok();
     });
@@ -437,7 +400,7 @@ void Maj::routes() {
             if (u.status == UPLOAD_FILE_START) {
                 envoiOk_ = false;
                 noyau().journal('W', "Mise à jour manuelle : %s", u.filename.c_str());
-                if (tache_ || !Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.abort();
+                if (installation_ || !Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.abort();
             } else if (u.status == UPLOAD_FILE_WRITE) {
                 if (Update.isRunning() && Update.write(u.buf, u.currentSize) != u.currentSize) Update.abort();
             } else if (u.status == UPLOAD_FILE_END) {

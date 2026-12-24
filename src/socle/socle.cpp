@@ -68,9 +68,11 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         w.json(j + "]}");
     });
     maj().demarrer(versionMin);
-    mqtt().demarrer();
-    meteo().demarrer();
-    sauvegarde().demarrer();
+    if (!maj().enInstallation()) {
+        mqtt().demarrer();
+        meteo().demarrer();
+        sauvegarde().demarrer();
+    }
     reseau().demarrer();
 
     Automate& a = automate();

@@ -41,6 +41,7 @@ void setup() {
                                      socle::mqtt().jsonAppareil("Exemple") + "}");
     });
     socle::demarrer(ID, "0.1.0", WEBUI_GZ, sizeof(WEBUI_GZ));
+    if (socle::maj().enInstallation()) return;  // mise à jour en cours : toute la mémoire pour elle
     socle::historiqueFlash(g_hist, g_fichier, sizeof(Releve), 4096, 2);
     socle::noyau().chaque(300000, [] {
         Releve r{socle::noyau().epoch(), (int16_t)socle::reseau().rssi()};

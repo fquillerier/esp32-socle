@@ -335,8 +335,10 @@ function notesMd(t) {
     .map(l => "<li>" + l.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>") + "</li>").join("") + "</ul>";
 }
 async function chargerMaj(force) {
-  let u; try { u = await api("/api/maj"); } catch (e) { return; }
+  let u; try { u = await api("/api/maj"); }
+  catch (e) { if (majAttendue()) setTimeout(() => SOCLE.vue === "maj" && chargerMaj(false), 5000); return; }  // le module redémarre
   SOCLE.majEtat = u;
+  if (String(u.etat).startsWith("erreur")) try { localStorage.removeItem("majVer"); } catch (e) {}
   SOCLE.pauseMaj = u.etat === "telechargement" ? Date.now() + 10000 : 0;
   if (!REL || force) {
     try {

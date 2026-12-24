@@ -172,17 +172,17 @@ class Web {
 
     // Mot de passe
     bool motDePasseDefini() const { return mdp_.length() > 0; }
-    // Téléchargement d'une version en cours : seules les routes légères répondent (mise à jour, module,
+    // Mode installation : seules les routes légères répondent (mise à jour, module,
     // connexion, contrôle) ; les autres reçoivent 503. Une requête lourde en même temps que la connexion
     // chiffrée épuisait la mémoire (plantage du 17/12 à 12:36 pendant un /api/etat).
-    void occuper(bool o) { occupe_ = o; }
+    void occuper() { occupe_ = true; }
     bool definirMotDePasse(const String& mdp);
     // Vrai si la requête en cours a une session valide (ou s'il n'y a pas de mot de passe).
     bool connecte();
     int sessions() const;
 
   private:
-    volatile bool occupe_ = false;
+    bool occupe_ = false;
     struct Route {
         String chemin;
         HTTPMethod methode;
@@ -209,6 +209,7 @@ class Web {
     // Action (POST) : seulement depuis l'application (en-tête X-Socle), jamais depuis la page d'un autre site.
     bool depuisApplication();
     void installer(const Route& r);
+    void repondreOccupe();
 
     ServeurWeb* serveur_ = nullptr;
     bool arrete_ = false;

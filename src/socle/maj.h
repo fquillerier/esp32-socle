@@ -7,8 +7,11 @@
 // coïncidaient avec tous les plantages du 17/12.
 //  - depuis l'application, y compris une version antérieure : POST /api/maj/installer?ver=[&force=1] ;
 //  - depuis Home Assistant : installerDerniere() (la dernière version publiée) ;
-//  - toujours sur une mémoire neuve : le module redémarre, puis, 20 s après, lit le manifeste de la version et
-//    l'installe.
+//  - toujours en « mode installation » (0.36) : le module redémarre avec le seul nécessaire (Wi-Fi, page, journal),
+//  puis,
+//    20 s après, lit le manifeste de la version et l'installe. Ni MQTT, ni météo, ni appareil : voir enInstallation().
+//    Échec, plantage, coupure ou plus de 10 min : retour à la marche normale, « Installation échouée » et sa cause
+//    affichées, sans nouvel essai.
 //  Le module télécharge lui-même le fichier, vérifie son empreinte SHA-256, l'écrit dans l'autre moitié de la
 //  flash et ne bascule qu'ensuite : en cas d'échec il garde la version en cours. L'adresse doit être celle d'une
 //  version publiée du dépôt de l'appareil.
@@ -33,36 +36,37 @@ class Maj {
     void demarrer(const char* versionMin);
     void boucle();
     std::string jsonEtat() const;
-    // "" si le téléchargement démarre, sinon la raison.
-    std::string installer(const String& url, const String& sha, const String& ver, bool force, const char* qui);
+    // "" si le module va redémarrer pour installer, sinon la raison.
+    std::string installer(const String& ver, bool force, const char* qui);
     // Home Assistant : redémarre, puis installe la dernière version publiée si elle est plus récente.
     void installerDerniere(const char* qui);
-    bool enCours() const { return tache_ != nullptr; }
+    // Mode installation : l'appareil ne doit pas démarrer (ses réglages et ses mesures restent en flash). À lire après
+    // socle::demarrer().
+    bool enInstallation() const { return installation_; }
 
   private:
     static void executer(void* arg);
     static void telecharger(Maj& m);
     static void tacheVerif(void* arg);
+    std::string preparer(const String& ver, const char* qui);
+    void lancer(const String& ver);
+    void noterEchec(const String& pourquoi);
     void echec(const String& pourquoi);
     void lireManifeste();
     void decider();
     void routes();
 
     const char* versionMin_ = "0.0.0";
-    void* tache_ = nullptr;
     volatile int pct_ = -1;
     char etat_[240] = "";  // "", "telechargement", "erreur: ...", "fait"
     String url_, sha_, ver_, sig_;
-    bool aVerifier_ = false;  // vérification demandée (jamais automatique)
-    String derniere_, derniereUrl_, derniereSha_, erreurVerif_;
-    // Version demandée juste avant un redémarrage (mémoire trop morcelée) : installée dès la vérification qui suit.
-    String apresDemarrage_;
-    bool direct_ = false;       // installation en cours lancée sans redémarrage préalable
-    bool echecDirect_ = false;  // une installation sans redémarrage a échoué : la suivante redémarre d'abord
-    bool redemarre_ = false;    // déjà redémarré pour installer : pas une seconde fois (pas de boucle)
+    String derniere_, erreurVerif_;
+    String apresDemarrage_;  // version demandée juste avant le redémarrage
+    bool installation_ = false;
+    bool fini_ = false;  // délai du mode installation dépassé : redémarrage en route
     uint32_t verifieA_ = 0;
     bool envoiOk_ = false;
-    volatile bool verifEnCours_ = false, verifFaite_ = false;
+    volatile bool verifFaite_ = false;
 };
 
 Maj& maj();
