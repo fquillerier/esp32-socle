@@ -3,12 +3,14 @@
 #include <HTTPClient.h>
 #include <Update.h>
 #include <WiFiClientSecure.h>
+#include <mbedtls/ecp.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 
 #include "https.h"
 #include "json.h"
 #include "noyau.h"
+#include "reprise.h"
 #include "reseau.h"
 #include "textes.h"
 #include "version.h"
@@ -28,19 +30,26 @@ static const char* const DERNIERE = "derniere";
 static bool memoireSuffisante() { return ESP.getFreeHeap() >= 120UL * 1024 && ESP.getMaxAllocHeap() >= 80UL * 1024; }
 
 // Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
-static bool signatureValide(const uint8_t empreinte[32], const String& sigHex) {
+// Renvoie "" si elle est bonne. Une vérification impossible (mémoire) refuse aussi le fichier, avec sa vraie cause.
+static String erreurSignature(const uint8_t empreinte[32], const String& sigHex) {
+    const char* fausse = "signature absente ou fausse : ce fichier n'a pas été publié par le dépôt de l'appareil";
     const char* cle = noyau().identite().clePublique;
-    if (!cle) return true;  // appareil sans clé : l'empreinte seule
+    if (!cle) return "";  // appareil sans clé : l'empreinte seule
     size_t n = sigHex.length() / 2;
-    if (n < 8 || n > 80 || sigHex.length() % 2) return false;
+    if (n < 8 || n > 80 || sigHex.length() % 2) return fausse;
     uint8_t sig[80];
     for (size_t i = 0; i < n; i++) sig[i] = (uint8_t)strtoul(sigHex.substring(2 * i, 2 * i + 2).c_str(), nullptr, 16);
     mbedtls_pk_context pk;
     mbedtls_pk_init(&pk);
-    bool ok = mbedtls_pk_parse_public_key(&pk, (const unsigned char*)cle, strlen(cle) + 1) == 0 &&
-              mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, empreinte, 32, sig, n) == 0;
+    int r = mbedtls_pk_parse_public_key(&pk, (const unsigned char*)cle, strlen(cle) + 1);
+    if (r == 0) r = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, empreinte, 32, sig, n);
     mbedtls_pk_free(&pk);
-    return ok;
+    if (r == 0) return "";
+    if (r == MBEDTLS_ERR_ECP_VERIFY_FAILED) return fausse;
+    char err[96];
+    snprintf(err, sizeof(err), "signature non vérifiée, erreur -0x%04x (mémoire %u Ko, bloc %u Ko)", (unsigned)-r,
+             ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+    return err;
 }
 
 static String prefixe() { return "https://github.com/" + String(noyau().identite().depot) + "/releases/download/"; }
@@ -91,12 +100,35 @@ void Maj::executer(void*) {
     vTaskDelete(NULL);
 }
 
+// Ouvre le fichier à partir de l'octet `debut`. Les redirections de GitHub sont suivies ici : HTTPClient perdrait
+// l'en-tête Range en passant au serveur suivant.
+static int ouvrir(HTTPClient& http, WiFiClientSecure& client, const String& url, int debut) {
+    String adresse = url;
+    int code = -1;
+    for (int saut = 0; saut < 4; saut++) {
+        http.end();
+        client.stop();
+        if (!http.begin(client, adresse)) return -1;
+        if (debut) http.addHeader("Range", "bytes=" + String(debut) + "-");
+        code = http.GET();
+        if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) break;
+        adresse = http.getLocation();
+        if (!adresse.startsWith("https://")) break;
+    }
+    return code;
+}
+
 void Maj::telecharger(Maj& m) {
     // Version choisie dans l'application : l'adresse et l'empreinte viennent du manifeste de cette version.
     if (!m.url_.length()) {
         std::string doc;
         String err;
-        if (!lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err)) {
+        bool lu = false;
+        for (int essai = 0; essai < 3 && !lu; essai++) {
+            if (essai) vTaskDelay(pdMS_TO_TICKS(3000));
+            lu = lireTexte(prefixe() + "v" + m.ver_ + "/manifest.json", doc, err);
+        }
+        if (!lu) {
             m.echec("manifeste de la version " + m.ver_ + " : " + err);
             return;
         }
@@ -122,101 +154,98 @@ void Maj::telecharger(Maj& m) {
     WiFiClientSecure client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
     client.setTimeout(15);
+    client.setHandshakeTimeout(20);
     HTTPClient http;
-    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    http.setReuse(false);
     http.setTimeout(15000);
-    bool ok = false;
-    do {
-        if (!http.begin(client, m.url_)) {
-            m.echec("adresse impossible à ouvrir");
-            break;
-        }
-        int code = -1;
-        for (int essai = 0; essai < 3; essai++) {  // la connexion chiffrée demande ~45 Ko d'un bloc
-            code = http.GET();
-            if (code > 0) break;
-            http.end();
-            vTaskDelay(pdMS_TO_TICKS(2000));
-            if (!http.begin(client, m.url_)) break;
-        }
-        if (code != 200) {
-            char tls[96] = "";
-            client.lastError(tls, sizeof(tls));
-            m.echec(code < 0 ? String(HTTPClient::errorToString(code)) + (tls[0] ? String(", ") + tls : "") +
-                                   " (mémoire " + String(ESP.getFreeHeap() / 1024) + " Ko, bloc " +
-                                   String(ESP.getMaxAllocHeap() / 1024) + " Ko)"
-                             : "GitHub a répondu " + String(code));
-            break;
-        }
-        memBas = ESP.getFreeHeap();
-        // Plus bas pendant la connexion chiffrée, s'il est descendu sous celui d'avant ; sinon, la valeur actuelle.
-        memConnexion = ESP.getMinFreeHeap() < minAvant ? ESP.getMinFreeHeap() : memBas;
-        int taille = http.getSize();
-        if (taille <= 0 || !Update.begin(taille, U_FLASH)) {
-            m.echec("pas de place pour " + String(taille) + " octets");
-            break;
-        }
-        mbedtls_sha256_context sha;
-        mbedtls_sha256_init(&sha);
-        mbedtls_sha256_starts(&sha, 0);
-        WiFiClient* flux = http.getStreamPtr();
-        static uint8_t tampon[2048];
-        int fait = 0;
-        uint32_t derniereDonnee = millis();
-        bool fluxOk = true;
-        while (fait < taille) {
-            uint32_t libre = ESP.getFreeHeap();
-            if (libre < memBas) {
-                memBas = libre;
-                pctBas = m.pct_;
-            }
-            size_t dispo = flux->available();
-            if (dispo) {
-                int n = flux->readBytes(tampon, dispo > sizeof(tampon) ? sizeof(tampon) : dispo);
-                if (n <= 0) continue;
-                mbedtls_sha256_update(&sha, tampon, n);
-                if (Update.write(tampon, n) != (size_t)n) {
-                    fluxOk = false;
-                    m.echec("écriture en flash échouée");
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
+    static uint8_t tampon[2048];
+    int taille = 0, fait = 0;
+    Reprise reprise;
+    String erreur;  // vide : fichier complet
+    while (true) {
+        int code = ouvrir(http, client, m.url_, fait);
+        bool definitif = false;
+        if (code == (fait ? 206 : 200) && (!taille || http.getSize() == taille - fait)) {
+            if (!taille) {
+                memBas = ESP.getFreeHeap();
+                // Plus bas pendant la connexion chiffrée, s'il est descendu sous celui d'avant ; sinon, la valeur
+                // actuelle.
+                memConnexion = ESP.getMinFreeHeap() < minAvant ? ESP.getMinFreeHeap() : memBas;
+                int annonce = http.getSize();
+                if (annonce <= 0 || !Update.begin(annonce, U_FLASH)) {
+                    erreur = "pas de place pour " + String(annonce) + " octets";
                     break;
                 }
-                fait += n;
-                m.pct_ = (int)((int64_t)fait * 100 / taille);
-                derniereDonnee = millis();
-            } else if (!http.connected() || millis() - derniereDonnee > 20000) {
-                fluxOk = false;
-                m.echec("téléchargement interrompu à " + String(m.pct_) + " %");
-                break;
-            } else {
-                delay(5);
+                taille = annonce;
             }
+            WiFiClient* flux = http.getStreamPtr();
+            uint32_t derniereDonnee = millis();
+            while (fait < taille) {
+                uint32_t libre = ESP.getFreeHeap();
+                if (libre < memBas) {
+                    memBas = libre;
+                    pctBas = m.pct_;
+                }
+                size_t dispo = flux->available();
+                if (dispo) {
+                    int n = flux->readBytes(tampon, dispo > sizeof(tampon) ? sizeof(tampon) : dispo);
+                    if (n <= 0) continue;
+                    if (n > taille - fait) n = taille - fait;
+                    mbedtls_sha256_update(&sha, tampon, n);
+                    if (Update.write(tampon, n) != (size_t)n) {
+                        definitif = true;
+                        break;
+                    }
+                    fait += n;
+                    m.pct_ = (int)((int64_t)fait * 100 / taille);
+                    derniereDonnee = millis();
+                } else if (!http.connected() || millis() - derniereDonnee > 20000) {
+                    break;
+                } else {
+                    delay(5);
+                }
+            }
+            if (fait == taille) {
+                erreur = "";
+                break;
+            }
+            erreur = definitif ? String("écriture en flash échouée")
+                               : "téléchargement interrompu à " + String(m.pct_) + " %";
+        } else if (code < 0) {
+            char tls[96] = "";
+            client.lastError(tls, sizeof(tls));
+            erreur = HTTPClient::errorToString(code) + (tls[0] ? String(", ") + tls : String()) + " (mémoire " +
+                     String(ESP.getFreeHeap() / 1024) + " Ko, bloc " + String(ESP.getMaxAllocHeap() / 1024) + " Ko)";
+        } else {
+            erreur = "GitHub a répondu " + String(code);
+            definitif = code == 404;
         }
-        uint8_t empreinte[32];
-        mbedtls_sha256_finish(&sha, empreinte);
-        mbedtls_sha256_free(&sha);
-        if (!fluxOk) {
-            Update.abort();
-            break;
-        }
+        if (definitif || !reprise.encore(fait)) break;
+        noyau().journal('W', "Installation : %s, reprise n°%u", erreur.c_str(), reprise.total());
+        http.end();
+        client.stop();
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+    // Connexion fermée avant de vérifier la signature : elle garde ~50 Ko, et la vérification en a manqué le 24/12.
+    http.end();
+    client.stop();
+    uint8_t empreinte[32];
+    mbedtls_sha256_finish(&sha, empreinte);
+    mbedtls_sha256_free(&sha);
+    if (!erreur.length()) {
         char hex[65];
         for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", empreinte[i]);
-        if (m.sha_ != hex) {
-            Update.abort();
-            m.echec(t("maj.empreinte"));
-            break;
-        }
-        if (!signatureValide(empreinte, m.sig_)) {
-            Update.abort();
-            m.echec("signature absente ou fausse : ce fichier n'a pas été publié par le dépôt de l'appareil");
-            break;
-        }
-        if (!Update.end(true)) {
-            m.echec(String("vérification échouée (") + Update.errorString() + ")");
-            break;
-        }
-        ok = true;
-    } while (false);
-    http.end();
+        erreur = m.sha_ != hex ? String(t("maj.empreinte")) : erreurSignature(empreinte, m.sig_);
+    }
+    if (!erreur.length() && !Update.end(true)) erreur = String("vérification échouée (") + Update.errorString() + ")";
+    bool ok = !erreur.length();
+    if (!ok) {
+        Update.abort();
+        m.echec(erreur);
+    }
     noyau().journal(
         'S', "Installation : mémoire %u Ko, connexion %u, téléchargement %u (à %d %%), pile libre %u octets",
         memDepart / 1024, memConnexion / 1024, memBas / 1024, pctBas, (unsigned)uxTaskGetStackHighWaterMark(nullptr));

@@ -11,6 +11,7 @@
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/mode_wifi.h"
+#include "socle/reprise.h"
 #include "socle/textes.h"
 #include "socle/version.h"
 
@@ -89,6 +90,18 @@ int main() {
     testAutomate(0);
     testAutomate(0xFFFFFF00u);  // compteur de millisecondes qui repasse par zéro (tous les 49 jours)
 
+    // Téléchargement coupé : reprise tant qu'il avance
+    {
+        Reprise r;
+        for (int i = 0; i < Reprise::SANS_PROGRES; i++) CHECK(r.encore(0), "essai %d sans rien recevoir", i);
+        CHECK(!r.encore(0), "abandon : rien n'arrive");
+        Reprise a;
+        for (int i = 1; i <= Reprise::TOTAL; i++) CHECK(a.encore(i * 1000), "avance : reprise %d", i);
+        CHECK(a.total() == Reprise::TOTAL && !a.encore(100000), "abandon après trop de coupures");
+        Reprise b;
+        for (int i = 0; i < 4; i++) CHECK(b.encore(500), "bloqué au même endroit");
+        CHECK(b.encore(600) && b.encore(600), "un progrès remet le compte à zéro");
+    }
     // Mode simplifié : pertes qui durent
     {
         QualiteLiaison q;
