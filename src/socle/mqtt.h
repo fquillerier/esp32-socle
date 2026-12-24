@@ -41,6 +41,8 @@ class Mqtt {
 
     // Publication (mise en file, envoyée par la tâche MQTT). Faux si la file est pleine.
     bool publier(const std::string& sujet, const std::string& message, bool retenu = false);
+    // Vrai quand tout est envoyé : à attendre entre deux séries de messages, pour ne pas les empiler en mémoire.
+    bool fileVide() const;
     // Abonnement (refait à chaque reconnexion) ; `rappel` est appelé dans la boucle de l'appareil.
     void abonner(const std::string& sujet, Reception rappel);
     // Appelées dans la boucle à chaque (re)connexion : le moment de publier la découverte et les états.
@@ -51,6 +53,7 @@ class Mqtt {
 
   private:
     static void tache(void* arg);
+    void echec(const String& e);
     void lireReglages();
     void routes();
 

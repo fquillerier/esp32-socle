@@ -1,0 +1,3 @@
+BearSSL (licence MIT, LICENSE.txt), de Thomas Pornin : https://www.bearssl.org
+Copie de https://github.com/earlephilhower/bearssl-esp8266, version 5b7f3d5b6915324b584da0769c2ca72d896344ee.
+Seulement les fichiers dont tls_leger.cpp a besoin ; seule modification : #include "pgmspace.h" au lieu de <pgmspace.h>.

@@ -3,7 +3,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
-#include <mbedtls/x509.h>
+#include <esp_system.h>
 
 #include <deque>
 #include <memory>
@@ -15,8 +15,8 @@
 #include "json.h"
 #include "mqtt_ws.h"
 #include "noyau.h"
-#include "racines.h"
 #include "reseau.h"
+#include "tls_leger.h"
 #include "web.h"
 
 namespace socle {
@@ -28,6 +28,11 @@ static const size_t FILE_MAX = 64;
 static const uint32_t REESSAI_MS = 15000UL;
 static const uint16_t PORT_WEB =
     443;  // chiffré sur ce port : le serveur est derrière un tunnel, MQTT passe en WebSocket
+
+// Le chauffage (ou le spa) passe avant Home Assistant : la connexion attend, ou se coupe, quand la mémoire manque.
+static const uint32_t MEMOIRE_OUVRIR = 60 * 1024, MEMOIRE_COUPER = 30 * 1024;
+static const uint32_t PAUSE_MEMOIRE_MS = 300000UL;    // 5 min
+static const uint32_t PAUSE_PLANTAGE_MS = 3600000UL;  // 1 h
 
 struct Message {
     std::string sujet, texte;
@@ -41,7 +46,7 @@ struct Abonnement {
 static std::mutex g_verrou;
 static std::deque<Message> g_sortie, g_entree;
 static std::vector<Abonnement> g_abonnements;
-static uint32_t g_perdus = 0;  // messages refusés, file pleine (sous g_verrou)
+static uint32_t g_perdus = 0;  // messages refusés (file pleine) ou non envoyés (sous g_verrou)
 
 std::string Mqtt::sujet(const char* suite) const { return std::string(noyau().identite().nom) + "/" + suite; }
 
@@ -68,6 +73,11 @@ bool Mqtt::publier(const std::string& s, const std::string& m, bool retenu) {
     return true;
 }
 
+bool Mqtt::fileVide() const {
+    std::lock_guard<std::mutex> l(g_verrou);
+    return g_sortie.empty();
+}
+
 void Mqtt::abonner(const std::string& s, Reception rappel) {
     std::lock_guard<std::mutex> l(g_verrou);
     g_abonnements.push_back({s, rappel});
@@ -92,10 +102,10 @@ void Mqtt::demarrer() {
     demarrerTache();
 }
 
-// La tâche (8 Ko de pile, plus le tampon de 2 Ko) n'existe que si Home Assistant est configuré ; créée au réglage.
+// La tâche (10 Ko de pile, plus le tampon de 2 Ko) n'existe que si Home Assistant est configuré ; créée au réglage.
 void Mqtt::demarrerTache() {
     if (tache_ || !actif_) return;
-    if (xTaskCreatePinnedToCore(tache, "mqtt", 8192, nullptr, 1, &tache_, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(tache, "mqtt", 10240, nullptr, 1, &tache_, 0) != pdPASS) {
         tache_ = nullptr;
         noyau().journal('E', "MQTT : tâche impossible à démarrer");
     }
@@ -115,21 +125,27 @@ struct OutilsWs {
 // Le client réseau vu par PubSubClient quand MQTT passe par un tunnel : la connexion chiffrée, puis le WebSocket.
 class ClientTunnel : public Client {
   public:
-    explicit ClientTunnel(WiFiClientSecure& lien) : lien_(lien), ws_(lien) {}
+    ClientTunnel() : ws_(lien_) {}
 
     int connect(const char* hote, uint16_t port) override {
-        IPAddress ip;
-        code = WiFi.hostByName(hote, ip) ? NON_CHIFFREE : NOM_INCONNU;
-        if (code == NOM_INCONNU || !lien_.connect(hote, port)) return 0;
-        code = ws_.ouvrir(hote);
-        if (code == 101) return 1;
+        code_ = 0;
+        tasChiffre = 0;
+        if (!lien_.connect(hote, port, noyau().epoch())) return 0;
+        tasChiffre = ESP.getFreeHeap();
+        code_ = ws_.ouvrir(hote);
+        if (code_ == 101) return 1;
         lien_.stop();
         return 0;
     }
     int connect(IPAddress, uint16_t) override { return 0; }  // un tunnel se joint par son nom
     size_t write(uint8_t c) override { return ws_.ecrire(&c, 1); }
     size_t write(const uint8_t* p, size_t n) override { return ws_.ecrire(p, n); }
-    int available() override { return ws_.disponible(); }
+    // PubSubClient attend la réponse du serveur en boucle, jusqu'à 15 s : sans cette pause, il occupait tout le cœur 0.
+    int available() override {
+        int n = ws_.disponible();
+        if (!n) vTaskDelay(1);
+        return n;
+    }
     int read() override { return ws_.lire(); }
     int read(uint8_t* p, size_t n) override {
         size_t k = 0;
@@ -142,28 +158,34 @@ class ClientTunnel : public Client {
     uint8_t connected() override { return lien_.connected(); }
     operator bool() override { return connected(); }
 
-    enum { NON_CHIFFREE = -1, NOM_INCONNU = -2 };
-    int code = NON_CHIFFREE;  // réponse du serveur à l'ouverture, ou l'étape qui a échoué avant
+    // Ce qui a bloqué ; vide si le tunnel s'est ouvert (c'est alors MQTT qui refuse).
+    String erreur() const {
+        if (lien_.erreur().length()) return lien_.erreur();
+        if (code_ == 101) return "";
+        if (code_ == 0) return "le tunnel ne répond pas";
+        if (code_ == 403) return "connexion refusée par le tunnel (403) : protection anti-robots ou accès restreint";
+        if (code_ >= 500) return "tunnel joint, mais pas le serveur MQTT derrière lui (" + String(code_) + ")";
+        return "le tunnel n'ouvre pas de liaison MQTT (" + String(code_) + ")";
+    }
+
+    uint32_t tasChiffre = 0;  // mémoire libre, connexion chiffrée ouverte ; 0 si elle ne s'est pas ouverte
 
   private:
-    WiFiClientSecure& lien_;
-    FluxWs<WiFiClientSecure, OutilsWs> ws_;
+    int code_ = 0;  // réponse du serveur à l'ouverture du WebSocket
+    TlsLeger lien_;
+    FluxWs<TlsLeger, OutilsWs> ws_;
 };
 
-static String erreurTunnel(int code, WiFiClientSecure& lien) {
-    if (code == 101) return "";  // tunnel ouvert : c'est MQTT qui refuse
-    if (code == ClientTunnel::NOM_INCONNU) return "nom du serveur introuvable (DNS)";
-    if (code == ClientTunnel::NON_CHIFFREE) {
-        char msg[96] = "";
-        int e = lien.lastError(msg, sizeof(msg));
-        if (e == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED || e == MBEDTLS_ERR_X509_FATAL_ERROR)
-            return "certificat du serveur refusé : ce n'est pas le bon serveur, ou une autorité inconnue";
-        return "serveur injoignable" + (msg[0] ? " (" + String(msg) + ")" : String());
-    }
-    if (code == 0) return "le tunnel ne répond pas";
-    if (code == 403) return "connexion refusée par le tunnel (403) : protection anti-robots ou accès restreint";
-    if (code >= 500) return "tunnel joint, mais pas le serveur MQTT derrière lui (" + String(code) + ")";
-    return "le tunnel n'ouvre pas de liaison MQTT (" + String(code) + ")";
+static bool apresPlantage() {
+    esp_reset_reason_t r = esp_reset_reason();
+    return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+}
+
+// Échec affiché sur la page, et écrit au journal quand il change (pas à chaque essai).
+void Mqtt::echec(const String& e) {
+    if (e == erreur_) return;
+    erreur_ = e;
+    noyau().journal('W', "Home Assistant : %s", e.c_str());
 }
 
 // La tâche MQTT : seule à toucher la connexion.
@@ -171,21 +193,38 @@ void Mqtt::tache(void*) {
     Mqtt& m = g_mqtt;
     WiFiClient simple;
     WiFiClientSecure chiffre;
-    std::unique_ptr<ClientTunnel> tunnel;  // environ 1 Ko, seulement si le serveur est derrière un tunnel
+    chiffre.setInsecure();  // serveur maison : chiffrement sans vérification du certificat (comme le spa)
+    std::unique_ptr<ClientTunnel> tunnel;  // seulement si le serveur est derrière un tunnel
     PubSubClient client;
     client.setBufferSize(2048);  // les configurations de découverte dépassent les 256 octets par défaut
     client.setCallback(recu);
-    uint32_t essaiMs = 0;
+    uint32_t essaiMs = 0, attenteMs = REESSAI_MS;  // dernier essai, et attente avant le suivant
     // Connexion chiffrée : le jeton des connexions chiffrées est gardé pendant TOUTE la session (elle occupe ~40 Ko
-    // tant qu'elle est ouverte), pas seulement pendant la poignée de main. Avant 0.20, une vérification de mise à
-    // jour pouvait ouvrir une 2e connexion chiffrée à côté de la session MQTT : mémoire épuisée.
+    // tant qu'elle est ouverte, ~15 Ko par le tunnel), pas seulement pendant la poignée de main. Avant 0.20, une
+    // vérification de mise à jour pouvait ouvrir une 2e connexion chiffrée à côté de la session MQTT : mémoire épuisée.
     std::unique_ptr<JetonTls> session;
     auto fermer = [&]() {
         if (client.connected()) client.disconnect();
         chiffre.stop();
+        if (tunnel) tunnel->stop();
         m.connecte_ = false;
         session.reset();  // rend le jeton
     };
+    auto pause = [&](uint32_t duree, const String& raison) {
+        fermer();
+        essaiMs = millis();
+        attenteMs = duree;
+        m.echec(raison);
+    };
+    // Mémoire libre avant l'essai, une fois chiffré, et maintenant.
+    auto mesures = [&](uint32_t avant) {
+        noyau().journal('S', "MQTT : mémoire %u, chiffré %u, puis %u Ko (minimum %u, bloc %u), pile libre %u octets",
+                        avant / 1024, tunnel ? tunnel->tasChiffre / 1024 : 0, ESP.getFreeHeap() / 1024,
+                        esp_get_minimum_free_heap_size() / 1024, ESP.getMaxAllocHeap() / 1024,
+                        (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    };
+    if (apresPlantage() && !m.relire_)
+        pause(PAUSE_PLANTAGE_MS, "en pause 1 h après un plantage ; « Enregistrer » reprend tout de suite");
     for (;;) {
         if (m.relire_) {
             m.relire_ = false;
@@ -202,16 +241,23 @@ void Mqtt::tache(void*) {
         if (session && JetonTls::demande()) {
             fermer();
             essaiMs = millis();
+            attenteMs = REESSAI_MS;
             noyau().journal('S', "MQTT : connexion fermée le temps d'une autre connexion chiffrée");
+            continue;
+        }
+        uint32_t libre = ESP.getFreeHeap();
+        if (m.connecte_ && libre < MEMOIRE_COUPER) {
+            pause(PAUSE_MEMOIRE_MS, "coupé 5 min, mémoire basse (" + String(libre / 1024) + " Ko)");
             continue;
         }
         if (!client.connected()) {
             if (m.connecte_ || session) fermer();
-            if (essaiMs && millis() - essaiMs < REESSAI_MS) {
+            if (essaiMs && millis() - essaiMs < attenteMs) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }
             essaiMs = millis();
+            attenteMs = REESSAI_MS;
             // Copie des réglages : l'application peut les changer pendant ce temps.
             static String hote, util, mdp;
             uint16_t port;
@@ -225,44 +271,45 @@ void Mqtt::tache(void*) {
                 tls = m.tls_;
             }
             if (!tls || port != PORT_WEB) {
-                chiffre.setInsecure();  // serveur maison : chiffrement sans vérification du certificat (comme le spa)
                 client.setClient(tls ? (Client&)chiffre : (Client&)simple);
                 tunnel.reset();
             } else {
-                if (!tunnel) tunnel.reset(new (std::nothrow) ClientTunnel(chiffre));
+                if (!tunnel) tunnel.reset(new (std::nothrow) ClientTunnel());
                 if (!tunnel) {
-                    m.erreur_ = "mémoire insuffisante pour la liaison par le tunnel";
+                    m.echec("mémoire insuffisante pour la liaison par le tunnel");
                     continue;
                 }
                 client.setClient(*tunnel);
             }
             client.setServer(hote.c_str(), port);
             std::string dispo = m.sujetDisponibilite();
+            if (libre < MEMOIRE_OUVRIR) {
+                m.echec("en attente, pas assez de mémoire libre");
+                continue;
+            }
             if (tls) {
                 session.reset(new (std::nothrow) JetonTls(30000));
                 if (!session || !session->ok()) {
                     session.reset();
-                    m.erreur_ = "connexion chiffrée occupée (mise à jour en cours ?), nouvel essai plus tard";
+                    m.echec("connexion chiffrée occupée (mise à jour en cours ?), nouvel essai plus tard");
                     continue;
                 }
-                if (ESP.getMaxAllocHeap() < BLOC_TLS) {
+                if (ESP.getMaxAllocHeap() < (tunnel ? TlsLeger::taille() + 2048 : BLOC_TLS)) {
                     session.reset();
-                    m.erreur_ = "mémoire trop morcelée pour la connexion chiffrée";
+                    m.echec("mémoire trop morcelée pour la connexion chiffrée");
                     continue;
                 }
-            }
-            if (tunnel) {                    // par internet : le serveur doit prouver qu'il porte bien ce nom
-                chiffre.setCACert(nullptr);  // annule setInsecure()
-                chiffre.setCACertBundle(RACINES);
             }
             bool ok = client.connect(noyau().identite().nom, util.length() ? util.c_str() : nullptr,
                                      mdp.length() ? mdp.c_str() : nullptr, dispo.c_str(), 1, true, "offline");
             if (!ok) {
                 int etat = client.state();
-                String detail = tunnel ? erreurTunnel(tunnel->code, chiffre) : String();
+                String avant = m.erreur_;
+                String detail = tunnel ? tunnel->erreur() : String();
                 fermer();
-                m.erreur_ =
-                    detail.length() ? detail : "connexion refusée ou serveur injoignable (code " + String(etat) + ")";
+                m.echec(detail.length() ? detail
+                                        : "connexion refusée ou serveur injoignable (code " + String(etat) + ")");
+                if (avant != m.erreur_) mesures(libre);
                 continue;
             }
             m.erreur_ = "";
@@ -274,6 +321,7 @@ void Mqtt::tache(void*) {
                             tunnel ? " (par le tunnel, certificat vérifié)"
                             : tls  ? " (chiffré)"
                                    : "");
+            mesures(libre);
         }
         if (m.resabonner_) {
             m.resabonner_ = false;
@@ -293,7 +341,10 @@ void Mqtt::tache(void*) {
                 msg = g_sortie.front();
                 g_sortie.pop_front();
             }
-            client.publish(msg.sujet.c_str(), (const uint8_t*)msg.texte.data(), msg.texte.size(), msg.retenu);
+            if (!client.publish(msg.sujet.c_str(), (const uint8_t*)msg.texte.data(), msg.texte.size(), msg.retenu)) {
+                std::lock_guard<std::mutex> l(g_verrou);
+                g_perdus++;
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -309,7 +360,7 @@ void Mqtt::boucle() {
             n = g_perdus;
             g_perdus = 0;
         }
-        if (n) noyau().journal('E', "MQTT : %lu message(s) perdu(s), file d'envoi pleine", (unsigned long)n);
+        if (n) noyau().journal('E', "MQTT : %lu message(s) perdu(s)", (unsigned long)n);
     }
     if (reconnecte_ && connecte_) {
         reconnecte_ = false;

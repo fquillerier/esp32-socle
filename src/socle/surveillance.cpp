@@ -87,7 +87,18 @@ static RTC_NOINIT_ATTR Trace g_trace;
 static Trace g_avant;  // copie de la trace du démarrage précédent, prise avant que celui-ci n'écrive la sienne
 static const uint32_t MAGIE_TRACE = 0x534f434d;  // 0.29.0 : étape ajoutée
 
+// Ce que faisait le module quand la mémoire est descendue le plus bas (l'activité, pas celle de la minute du relevé).
+static char g_minActivite[40];
+static void noterMinimum() {
+    static uint32_t vu = UINT32_MAX;
+    uint32_t mini = esp_get_minimum_free_heap_size();
+    if (mini >= vu) return;
+    vu = mini;
+    strlcpy(g_minActivite, g_trace.activite, sizeof(g_minActivite));
+}
+
 void activite(const char* texte) {
+    noterMinimum();
     g_trace.magie = MAGIE_TRACE;
     g_trace.tas = ESP.getFreeHeap();
     g_trace.tasMin = esp_get_minimum_free_heap_size();
@@ -240,6 +251,7 @@ void Surveillance::boucle() {
     static bool debut = true, attenteHttp = false, relance = false;
     static uint32_t vieMs = 0, bilanMs = 0, memoireMs = 0, sansWifiMs = 0, attenteHttpMs = 0, pingMs = 0, relanceMs = 0;
     uint32_t maintenant = millis();
+    noterMinimum();
     if (debut) {
         debut = false;
         heap_caps_register_failed_alloc_callback(refus);
@@ -285,13 +297,13 @@ void Surveillance::boucle() {
                             g_refusActivite[0] ? g_refusActivite : "boucle principale");
             g_refusNombre = 0;
         }
-        // Nouveau plus bas de mémoire sous 30 Ko : noté avec ce que faisait le module (pour trouver le responsable).
-        static uint32_t plusBasNote = 30 * 1024;
+        // Nouveau plus bas de mémoire sous 80 Ko : noté avec ce que faisait le module (pour trouver le responsable).
+        static uint32_t plusBasNote = 80 * 1024;
         uint32_t plusBas = esp_get_minimum_free_heap_size();
         if (plusBas < plusBasNote) {
             plusBasNote = plusBas > 4096 ? plusBas - 4096 : 0;
-            noyau().journal('W', "Mémoire au plus bas : %u Ko (dernière activité : %s)", plusBas / 1024,
-                            g_trace.activite[0] ? g_trace.activite : "boucle principale");
+            noyau().journal('W', "Mémoire au plus bas : %u Ko (pendant : %s)", plusBas / 1024,
+                            g_minActivite[0] ? g_minActivite : "boucle principale");
         }
         uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
         if (tas < 16384 || bloc < 6144) {
