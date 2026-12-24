@@ -27,7 +27,7 @@ socle fournit le reste, identique partout :
 
 ```ini
 [env:esp32dev]
-platform = espressif32@6.3.2
+platform = espressif32@6.9.0
 framework = arduino
 board = esp32dev
 board_build.partitions = min_spiffs.csv

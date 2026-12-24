@@ -11,6 +11,7 @@
 #include "socle/historique.h"
 #include "socle/journal.h"
 #include "socle/json.h"
+#include "socle/mode_wifi.h"
 #include "socle/textes.h"
 #include "socle/version.h"
 
@@ -113,6 +114,35 @@ int main() {
         CHECK(w.tour(false, false, true, t += W::PAUSE_MS) == W::CONNECTER, "connexion");
         CHECK(w.tour(true, true, true, t += 3000) == W::ABANDONNER, "réglage sans effet : on n'insiste pas");
         CHECK(w.tour(true, true, true, t += 3000) == W::RIEN, "pas de boucle");
+    }
+
+    // Mode simplifié : pertes qui durent
+    {
+        QualiteLiaison q;
+        CHECK(q.aJuger() && !q.nombre(), "rien de mesuré");
+        for (int i = 0; i < 200; i++) CHECK(!q.noter(5, 5), "liaison bonne");
+        CHECK(!q.aJuger() && q.nombre() == 4 && !q.perdus(), "jugée, sans perte");
+        CHECK(!q.noter(1, 5), "un seul mauvais contrôle");
+        for (int i = 0; i < 4; i++) CHECK(!q.noter(5, 5), "isolé");
+        CHECK(!q.perdus(), "oublié après 4 contrôles");
+        CHECK(!q.noter(4, 5) && !q.noter(4, 5) && q.noter(4, 5), "3 pertes en 3 contrôles");
+        q.vider();
+        CHECK(q.aJuger() && !q.noter(2, 5) && q.noter(3, 5) && q.perdus() == 5, "décidé dès le 2e contrôle");
+        q.vider();
+        for (int i = 0; i < 20; i++) CHECK(!q.noter(0, 5) && q.aJuger(), "coupure : pas des pertes");
+    }
+    for (uint32_t t0 : {0u, 0xFFFFFF80u}) {
+        Bascule b;
+        uint32_t t = t0;
+        CHECK(!b.enCours() && b.tour(true, t) == Bascule::RIEN, "au repos");
+        b.lancer(t);
+        CHECK(b.enCours() && b.tour(true, t + 100) == Bascule::RIEN, "pause");
+        CHECK(b.tour(false, t += Bascule::PAUSE_MS) == Bascule::CONNECTER, "connexion");
+        CHECK(b.tour(false, t + 3000) == Bascule::RIEN && b.enCours(), "attente");
+        CHECK(b.tour(true, t + 4000) == Bascule::REUSSI && !b.enCours(), "réussi");
+        b.lancer(t);
+        CHECK(b.tour(false, t += Bascule::PAUSE_MS) == Bascule::CONNECTER, "connexion");
+        CHECK(b.tour(false, t += Bascule::DELAI_MS) == Bascule::REFUSE && !b.enCours(), "refus");
     }
 
     // Contrôle de la box

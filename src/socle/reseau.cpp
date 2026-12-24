@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include <string.h>
 
@@ -51,6 +52,12 @@ void Reseau::demarrer() {
     WiFi.setSleep(false);
     // Canal de 20 MHz : conseillé par Espressif quand il y a beaucoup de Wi-Fi autour ; le débit suffit largement.
     esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    // Mode du réseau enregistré, toujours réglé : la bibliothèque garde le dernier mode en mémoire flash.
+    reseauSimple_ = noyau().reglagesSocle().getString("wifi_simple", "");
+    wifi_config_t conf = {};
+    char ssid[sizeof(conf.sta.ssid) + 1] = "";
+    if (esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK) memcpy(ssid, conf.sta.ssid, sizeof(conf.sta.ssid));
+    reglerMode(ssid[0] && reseauSimple_ == ssid);
     WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);  // plusieurs bornes du même nom : la plus forte
     WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
     WiFi.setAutoReconnect(true);
@@ -128,6 +135,57 @@ bool Reseau::passerEnWpa2(bool connecte, uint32_t maintenant) {
     return wpa2_.enCours();
 }
 
+void Reseau::reglerMode(bool simple) {
+    uint8_t p = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G;
+    if (!simple) p |= WIFI_PROTOCOL_11N;
+    if (esp_wifi_set_protocol(WIFI_IF_STA, p) != ESP_OK) noyau().journal('W', "Wi-Fi : réglage du mode refusé");
+    simple_ = simple;
+}
+
+bool Reseau::simplifier() {
+    if (simple_ || simpleRefuse_ || !connecte() || portailOuvert_ || travail_) return false;
+    reseauSimple_ = WiFi.SSID();  // la boucle change de mode au tour suivant
+    return true;
+}
+
+// Vrai pendant un changement de mode. Le mode voulu dépend seulement du réseau joint : un réseau choisi depuis le point
+// d'accès repart donc en mode normal.
+bool Reseau::changerMode(bool connecte, uint32_t maintenant) {
+    if (!bascule_.enCours()) {
+        if (!connecte || portailOuvert_ || travail_) return false;
+        bool voulu = !simpleRefuse_ && reseauSimple_.length() && reseauSimple_ == WiFi.SSID();
+        if (voulu == simple_) return false;
+        reglerMode(voulu);
+        esp_wifi_disconnect();
+        etaitConnecte_ = false;
+        bascule_.lancer(maintenant);
+        return true;
+    }
+    switch (bascule_.tour(connecte, maintenant)) {
+        case Bascule::CONNECTER:
+            esp_wifi_connect();  // pas WiFi.begin(), qui remettrait le choix automatique du WPA3
+            break;
+        case Bascule::REUSSI:
+            if (simple_) noyau().reglagesSocle().putString("wifi_simple", reseauSimple_);
+            break;
+        case Bascule::REFUSE:
+            if (simple_) {
+                noyau().journal('W', "Wi-Fi : la box refuse le mode simplifié, retour au mode normal");
+                simpleRefuse_ = true;
+                reseauSimple_ = "";
+                noyau().reglagesSocle().remove("wifi_simple");
+            }
+            reglerMode(false);
+            esp_wifi_disconnect();
+            WiFi.begin();
+            essaiMs_ = maintenant;
+            break;
+        default:
+            break;
+    }
+    return bascule_.enCours();
+}
+
 void Reseau::boucle() {
     uint32_t maintenant = millis();
     if (portailOuvert_) {
@@ -143,7 +201,8 @@ void Reseau::boucle() {
     }
 
     bool c = connecte();
-    if (passerEnWpa2(c, maintenant)) return;
+    if (!bascule_.enCours() && passerEnWpa2(c, maintenant)) return;
+    if (changerMode(c, maintenant)) return;
     if (c && !etaitConnecte_) {
         if (portailOuvert_) portail(false);
         const Identite& id = noyau().identite();
@@ -164,6 +223,8 @@ void Reseau::boucle() {
             noyau().journal('S', "Wi-Fi : canal %u, box en %u MHz, module en %u MHz, trames protégées (WPA3) : %s",
                             ap.primary, ap.second == WIFI_SECOND_CHAN_NONE ? 20 : 40, largeur == WIFI_BW_HT20 ? 20 : 40,
                             esp_wifi_sta_pmf_enabled() ? "oui" : "non");
+        noyau().journal('S', "Wi-Fi : mode %s, bibliothèque %s", simple_ ? "simplifié (802.11g)" : "normal (802.11n)",
+                        esp_get_idf_version());
         if (quandConnecte_) quandConnecte_();
     } else if (!c && etaitConnecte_) {
         essaiMs_ = maintenant;
@@ -210,8 +271,10 @@ void Reseau::boucle() {
     if (travail_ == 1 && maintenant - travailMs_ > 800) {  // laisser partir la réponse HTTP
         noyau().journal('W', "Changement de réseau Wi-Fi : « %s »", nouveauSsid_.c_str());
         wpa2_.nouveauReseau();
+        simpleRefuse_ = false;
         WiFi.disconnect(false);
         delay(100);
+        reglerMode(reseauSimple_ == nouveauSsid_);
         if (nouveauMdp_.length())
             WiFi.begin(nouveauSsid_.c_str(), nouveauMdp_.c_str());
         else
@@ -227,6 +290,7 @@ void Reseau::boucle() {
                             ancienSsid_.c_str());
             WiFi.disconnect(false);
             delay(100);
+            reglerMode(reseauSimple_ == ancienSsid_);
             WiFi.begin(ancienSsid_.c_str(), ancienMdp_.c_str());
             travail_ = 3;
             travailMs_ = maintenant;
@@ -300,6 +364,7 @@ void Reseau::routes() {
         noyau().journal('W', "Réseau Wi-Fi oublié : point d'accès au redémarrage");
         w.ok();
         noyau().apres(800, [] {
+            noyau().reglagesSocle().remove("wifi_simple");
             WiFi.disconnect(true, true);  // efface le réseau enregistré
             noyau().redemarrer("réseau Wi-Fi oublié");
         });

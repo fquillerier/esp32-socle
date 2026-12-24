@@ -16,6 +16,7 @@
 #include <string>
 
 #include "essai_wpa2.h"
+#include "mode_wifi.h"
 
 namespace socle {
 
@@ -31,6 +32,10 @@ class Reseau {
     // Qualité du signal en mots : excellent, bon, moyen, faible, très faible.
     static const char* qualite(int rssi);
     std::string jsonEtat() const;
+    // Mode simplifié (802.11g) : demandé par la surveillance quand les pertes durent, gardé pour ce réseau. Faux si
+    // le module y est déjà ou si la box l'a refusé.
+    bool simplifier();
+    bool simple() const { return simple_; }
     // Appelée à chaque (re)connexion.
     void quandConnecte(std::function<void()> f) { quandConnecte_ = f; }
 
@@ -46,6 +51,8 @@ class Reseau {
     void portail(bool ouvrir);
     void lancerMdns(uint32_t maintenant);
     bool passerEnWpa2(bool connecte, uint32_t maintenant);
+    bool changerMode(bool connecte, uint32_t maintenant);
+    void reglerMode(bool simple);
     void routes();
 
     Point points_[MAX_POINTS];
@@ -63,6 +70,9 @@ class Reseau {
     uint32_t dernierA_ = 0;
     bool etaitConnecte_ = false;
     EssaiWpa2 wpa2_;
+    Bascule bascule_;
+    bool simple_ = false, simpleRefuse_ = false;
+    String reseauSimple_;  // réseau à joindre en mode simplifié (enregistré)
     bool mdnsOk_ = false, mdnsEchec_ = false;
     uint32_t mdnsMs_ = 0;
     bool portailOuvert_ = false;
