@@ -9,6 +9,7 @@
 #include "cle_publique.h"
 #include "https.h"
 #include "json.h"
+#include "memoire.h"
 #include "noyau.h"
 #include "reprise.h"
 #include "reseau.h"
@@ -47,7 +48,7 @@ static String erreurSignature(const uint8_t empreinte[32], const String& sigHex)
     if (r == MBEDTLS_ERR_ECP_VERIFY_FAILED) return fausse;
     char err[96];
     snprintf(err, sizeof(err), "signature non vérifiée, erreur -0x%04x (mémoire %u Ko, bloc %u Ko)", (unsigned)-r,
-             ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+             memoireLibre() / 1024, memoireBloc() / 1024);
     return err;
 }
 
@@ -74,7 +75,7 @@ void Maj::demarrer(const char* versionMin) {
         web().occuper();
         noyau().journal('S',
                         "Mode installation : seuls le Wi-Fi et la mise à jour tournent (mémoire %u Ko, bloc %u Ko)",
-                        ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+                        memoireLibre() / 1024, memoireBloc() / 1024);
     } else {
         String cause = p.getString("maj_echec", "");
         if (cause.length()) {
@@ -163,7 +164,7 @@ void Maj::telecharger(Maj& m) {
     }
     activite("téléchargement d'une version");
     // Mémoire libre à chaque étape, en une ligne à la fin : pour savoir ce qui la consomme.
-    uint32_t memDepart = ESP.getFreeHeap(), memConnexion = 0, memBas = memDepart, minAvant = ESP.getMinFreeHeap();
+    uint32_t memDepart = memoireLibre(), memConnexion = 0, memBas = memDepart, minAvant = memoireMin();
     int pctBas = 0;
     ClientChiffre client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
@@ -184,10 +185,10 @@ void Maj::telecharger(Maj& m) {
         bool definitif = false;
         if (code == (fait ? 206 : 200) && (!taille || http.getSize() == taille - fait)) {
             if (!taille) {
-                memBas = ESP.getFreeHeap();
+                memBas = memoireLibre();
                 // Plus bas pendant la connexion chiffrée, s'il est descendu sous celui d'avant ; sinon, la valeur
                 // actuelle.
-                memConnexion = ESP.getMinFreeHeap() < minAvant ? ESP.getMinFreeHeap() : memBas;
+                memConnexion = memoireMin() < minAvant ? memoireMin() : memBas;
                 int annonce = http.getSize();
                 if (annonce <= 0 || !Update.begin(annonce, U_FLASH)) {
                     erreur = "pas de place pour " + String(annonce) + " octets";
@@ -198,7 +199,7 @@ void Maj::telecharger(Maj& m) {
             WiFiClient* flux = http.getStreamPtr();
             uint32_t derniereDonnee = millis();
             while (fait < taille) {
-                uint32_t libre = ESP.getFreeHeap();
+                uint32_t libre = memoireLibre();
                 if (libre < memBas) {
                     memBas = libre;
                     pctBas = m.pct_;
@@ -232,7 +233,7 @@ void Maj::telecharger(Maj& m) {
             char tls[96] = "";
             client.lastError(tls, sizeof(tls));
             erreur = HTTPClient::errorToString(code) + (tls[0] ? String(", ") + tls : String()) + " (mémoire " +
-                     String(ESP.getFreeHeap() / 1024) + " Ko, bloc " + String(ESP.getMaxAllocHeap() / 1024) + " Ko)";
+                     String(memoireLibre() / 1024) + " Ko, bloc " + String(memoireBloc() / 1024) + " Ko)";
         } else {
             erreur = "GitHub a répondu " + String(code);
             definitif = code == 404;
@@ -293,8 +294,7 @@ std::string Maj::preparer(const String& ver, const char* qui) {
     if (installation_) return "mise à jour déjà en cours";
     if (!noyau().reglagesSocle().putString("maj_apres", ver)) return "réglage non enregistré";
     noyau().journal('W', "%s : redémarrage pour installer %s (mémoire %u Ko, bloc %u Ko)", qui,
-                    ver == DERNIERE ? "la dernière version" : ver.c_str(), ESP.getFreeHeap() / 1024,
-                    ESP.getMaxAllocHeap() / 1024);
+                    ver == DERNIERE ? "la dernière version" : ver.c_str(), memoireLibre() / 1024, memoireBloc() / 1024);
     strlcpy(etat_, "redemarrage", sizeof(etat_));
     noyau().redemarrer("mode installation", 1500);
     return "";

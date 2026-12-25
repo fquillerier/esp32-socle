@@ -23,6 +23,7 @@
 #include "controle_box.h"
 #include "https.h"
 #include "journal.h"
+#include "memoire.h"
 #include "noyau.h"
 #include "reseau.h"
 
@@ -85,13 +86,17 @@ struct Trace {
 };
 static RTC_NOINIT_ATTR Trace g_trace;
 static Trace g_avant;  // copie de la trace du démarrage précédent, prise avant que celui-ci n'écrive la sienne
+// Mémoire presque épuisée, 3 min de suite : redémarrage propre plutôt qu'un plantage. Sous le plus bas normal des
+// radiateurs (22 Ko, à l'envoi des pièces à Home Assistant).
+static const uint32_t MEMOIRE_EPUISEE = 8 * 1024, BLOC_EPUISE = 4 * 1024;
+
 static const uint32_t MAGIE_TRACE = 0x534f434d;  // 0.29.0 : étape ajoutée
 
 // Ce que faisait le module quand la mémoire est descendue le plus bas (l'activité, pas celle de la minute du relevé).
 static char g_minActivite[40];
 static void noterMinimum() {
     static uint32_t vu = UINT32_MAX;
-    uint32_t mini = esp_get_minimum_free_heap_size();
+    uint32_t mini = memoireMin();
     if (mini >= vu) return;
     vu = mini;
     strlcpy(g_minActivite, g_trace.activite, sizeof(g_minActivite));
@@ -100,9 +105,9 @@ static void noterMinimum() {
 void activite(const char* texte) {
     noterMinimum();
     g_trace.magie = MAGIE_TRACE;
-    g_trace.tas = ESP.getFreeHeap();
-    g_trace.tasMin = esp_get_minimum_free_heap_size();
-    g_trace.bloc = ESP.getMaxAllocHeap();
+    g_trace.tas = memoireLibre();
+    g_trace.tasMin = memoireMin();
+    g_trace.bloc = memoireBloc();
     strncpy(g_trace.activite, texte ? texte : "", sizeof(g_trace.activite) - 1);
     g_trace.activite[sizeof(g_trace.activite) - 1] = 0;
 }
@@ -136,9 +141,8 @@ struct Vie {
 };
 
 static void ecrireVie() {
-    Vie v = {noyau().epoch(),       millis() / 1000,
-             ESP.getFreeHeap(),     esp_get_minimum_free_heap_size(),
-             ESP.getMaxAllocHeap(), (int8_t)(WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0)};
+    Vie v = {noyau().epoch(), millis() / 1000, memoireLibre(),
+             memoireMin(),    memoireBloc(),   (int8_t)(WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0)};
     noyau().reglagesSocle().putBytes("vie", &v, sizeof(v));
 }
 
@@ -273,8 +277,8 @@ void Surveillance::boucle() {
         journalPiles(false);
         noyau().journal(
             'S', "Bilan : %s de fonctionnement, mémoire %u Ko (minimum %u Ko), plus grand bloc %u Ko, Wi-Fi %d dBm",
-            duree(maintenant / 1000).c_str(), ESP.getFreeHeap() / 1024, esp_get_minimum_free_heap_size() / 1024,
-            ESP.getMaxAllocHeap() / 1024, WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0);
+            duree(maintenant / 1000).c_str(), memoireLibre() / 1024, memoireMin() / 1024, memoireBloc() / 1024,
+            WiFi.status() == WL_CONNECTED ? (int)WiFi.RSSI() : 0);
         if (g_pingsEnvoyes)
             noyau().journal('S', "Liaison avec la box : %u réponses sur %u essais", (unsigned)g_pingsRecus,
                             (unsigned)g_pingsEnvoyes);
@@ -299,14 +303,14 @@ void Surveillance::boucle() {
         }
         // Nouveau plus bas de mémoire sous 80 Ko : noté avec ce que faisait le module (pour trouver le responsable).
         static uint32_t plusBasNote = 80 * 1024;
-        uint32_t plusBas = esp_get_minimum_free_heap_size();
+        uint32_t plusBas = memoireMin();
         if (plusBas < plusBasNote) {
             plusBasNote = plusBas > 4096 ? plusBas - 4096 : 0;
             noyau().journal('W', "Mémoire au plus bas : %u Ko (pendant : %s)", plusBas / 1024,
                             g_minActivite[0] ? g_minActivite : "boucle principale");
         }
-        uint32_t tas = ESP.getFreeHeap(), bloc = ESP.getMaxAllocHeap();
-        if (tas < 16384 || bloc < 6144) {
+        uint32_t tas = memoireLibre(), bloc = memoireBloc();
+        if (tas < MEMOIRE_EPUISEE || bloc < BLOC_EPUISE) {
             memoireBasse++;
             noyau().journal('E', "Mémoire presque épuisée : %u Ko libres, plus grand bloc %u Ko (%u/3)", tas / 1024,
                             bloc / 1024, memoireBasse);
@@ -347,7 +351,7 @@ void Surveillance::boucle() {
         } else {
             echecsHttp++;
             noyau().journal('E', "Contrôle réseau : le serveur web ne répond pas (%u/%u) · mémoire %u Ko, bloc %u Ko",
-                            echecsHttp, HTTP_REDEMARRER_APRES, ESP.getFreeHeap() / 1024, ESP.getMaxAllocHeap() / 1024);
+                            echecsHttp, HTTP_REDEMARRER_APRES, memoireLibre() / 1024, memoireBloc() / 1024);
             if (echecsHttp >= HTTP_REDEMARRER_APRES) noyau().redemarrer("surveillance : le serveur web ne répond plus");
         }
     }

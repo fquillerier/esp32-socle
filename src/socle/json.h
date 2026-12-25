@@ -14,6 +14,8 @@ inline std::string jsonTexte(const std::string& s) { return jsonTexte(s.c_str())
 // Nombre avec une décimale ("20.5"), ou "null" si absent.
 std::string jsonNombre1(float v);
 std::string jsonNombreOuNull(bool present, float v);
+// Date pour Home Assistant ("2026-12-25T16:00:00+00:00", guillemets compris), ou null si `epoch` vaut 0.
+std::string jsonDate(uint32_t epoch);
 inline const char* jsonBool(bool b) { return b ? "true" : "false"; }
 
 // Lecture minimale d'un document JSON connu (manifeste de mise à jour) : la valeur texte de `cle`, cherchée dans

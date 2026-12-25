@@ -12,6 +12,7 @@
 
 #include "https.h"
 #include "json.h"
+#include "memoire.h"
 #include "mqtt_ws.h"
 #include "noyau.h"
 #include "reseau.h"
@@ -29,7 +30,7 @@ static const uint16_t PORT_WEB =
     443;  // chiffré sur ce port : le serveur est derrière un tunnel, MQTT passe en WebSocket
 
 // Le chauffage (ou le spa) passe avant Home Assistant : la connexion attend, ou se coupe, quand la mémoire manque.
-static const uint32_t MEMOIRE_OUVRIR = 60 * 1024, MEMOIRE_COUPER = 30 * 1024;
+static const uint32_t MEMOIRE_OUVRIR = 40 * 1024, MEMOIRE_COUPER = 12 * 1024;
 static const uint32_t PAUSE_MEMOIRE_MS = 300000UL;    // 5 min
 static const uint32_t PAUSE_PLANTAGE_MS = 3600000UL;  // 1 h
 
@@ -131,7 +132,7 @@ class ClientTunnel : public Client {
         code_ = 0;
         tasChiffre = 0;
         if (!lien_.connect(hote, port, noyau().epoch())) return 0;
-        tasChiffre = ESP.getFreeHeap();
+        tasChiffre = memoireLibre();
         code_ = ws_.ouvrir(hote);
         if (code_ == 101) return 1;
         lien_.stop();
@@ -230,9 +231,8 @@ void Mqtt::tache(void*) {
     // Mémoire libre avant l'essai, une fois chiffré, et maintenant.
     auto mesures = [&](uint32_t avant) {
         noyau().journal('S', "MQTT : mémoire %u, chiffré %u, puis %u Ko (minimum %u, bloc %u), pile libre %u octets",
-                        avant / 1024, tunnel ? tunnel->tasChiffre / 1024 : 0, ESP.getFreeHeap() / 1024,
-                        esp_get_minimum_free_heap_size() / 1024, ESP.getMaxAllocHeap() / 1024,
-                        (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+                        avant / 1024, tunnel ? tunnel->tasChiffre / 1024 : 0, memoireLibre() / 1024,
+                        memoireMin() / 1024, memoireBloc() / 1024, (unsigned)uxTaskGetStackHighWaterMark(nullptr));
     };
     if (apresPlantage() && !m.relire_)
         pause(PAUSE_PLANTAGE_MS, "en pause 1 h après un plantage ; « Enregistrer » reprend tout de suite");
@@ -257,7 +257,7 @@ void Mqtt::tache(void*) {
             noyau().journal('S', "MQTT : connexion fermée le temps d'une autre connexion chiffrée");
             continue;
         }
-        uint32_t libre = ESP.getFreeHeap();
+        uint32_t libre = memoireLibre();
         if (m.connecte_ && libre < MEMOIRE_COUPER) {
             pause(PAUSE_MEMOIRE_MS, "coupé 5 min, mémoire basse (" + String(libre / 1024) + " Ko)");
             continue;
@@ -309,7 +309,7 @@ void Mqtt::tache(void*) {
                     m.echec("connexion chiffrée occupée (mise à jour en cours ?), nouvel essai plus tard");
                     continue;
                 }
-                if (ESP.getMaxAllocHeap() < (tunnel ? TlsLeger::taille() + 2048 : BLOC_TLS)) {
+                if (memoireBloc() < (tunnel ? TlsLeger::taille() + 2048 : BLOC_TLS)) {
                     session.reset();
                     m.echec("mémoire trop morcelée pour la connexion chiffrée");
                     continue;

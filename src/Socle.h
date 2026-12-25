@@ -4,11 +4,13 @@
 // venir : MQTT / Home Assistant, historique, interface.
 
 #include "socle/automate.h"
+#include "socle/ha.h"
 #include "socle/historique.h"
 #include "socle/historique_flash.h"
 #include "socle/journal.h"
 #include "socle/json.h"
 #include "socle/maj.h"
+#include "socle/memoire.h"
 #include "socle/meteo.h"
 #include "socle/mqtt.h"
 #include "socle/noyau.h"

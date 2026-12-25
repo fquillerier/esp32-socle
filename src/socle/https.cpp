@@ -7,6 +7,7 @@
 #include <memory>
 #include <new>
 
+#include "memoire.h"
 #include "noyau.h"
 
 namespace socle {
@@ -68,8 +69,7 @@ class FluxTampon : public Stream {
 };
 
 static String memoire() {
-    return " (mémoire " + String(ESP.getFreeHeap() / 1024) + " Ko, bloc " + String(ESP.getMaxAllocHeap() / 1024) +
-           " Ko)";
+    return " (mémoire " + String(memoireLibre() / 1024) + " Ko, bloc " + String(memoireBloc() / 1024) + " Ko)";
 }
 
 bool lireHttps(const String& url, std::string& sortie, String& erreur, const char* service) {
@@ -89,7 +89,7 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         erreur = String(service) + " : une autre requête est en cours";
         return false;
     }
-    if (tls && ESP.getMaxAllocHeap() < BLOC_TLS) {
+    if (tls && memoireBloc() < BLOC_TLS) {
         erreur = String(service) + " : mémoire trop morcelée pour une connexion chiffrée" + memoire();
         return false;
     }

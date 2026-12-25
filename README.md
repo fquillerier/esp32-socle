@@ -14,13 +14,15 @@ socle fournit le reste, identique partout :
 | Web | serveur, application compressée, mot de passe, API, journal | ✅ 0.2 |
 | Mise à jour | en ligne depuis GitHub (SHA-256), à la demande, version antérieure, envoi d'un fichier ; en mode installation, l'appareil ne démarre pas (`maj().enInstallation()`, à lire après `demarrer()`) | ✅ 0.3, mode installation 0.36 |
 | MQTT / Home Assistant | connexion chiffrée ou non dans sa propre tâche, découverte, abonnements ; sur le port 443, par un tunnel web (WebSocket, chiffrement économe `tls_leger`, certificat vérifié contre `racines.h`, écrit par `outils/racines.py`) ; se coupe si la mémoire manque, et 1 h après un plantage (0.35) | ✅ 0.4, tunnel 0.34 |
+| Module dans Home Assistant | « Dernière alerte », « Firmware » et « Mode production », communs à tous les appareils (`HaModule`, `ha.h`) ; `ha/historique.js` : lecture de l'historique de Home Assistant, commune aux cartes | ✅ 0.39 |
+| Mémoire | `memoireLibre()`, `memoireMin()`, `memoireBloc()` : la seule à comparer à un seuil (`ESP.getFreeHeap()` compte environ 41 Ko inutilisables) ; MQTT s'ouvre au-dessus de 40 Ko et se coupe sous 12 Ko, redémarrage sous 8 Ko pendant 3 min | ✅ 0.39 |
 | Historique | fichier circulaire en flash, enregistrement au choix de l'appareil, écritures groupées ; une écriture qui échoue ne fait rien avancer, au plus 64 relevés en attente, fichier limité à 40 Ko (leçons des radiateurs) | ✅ 0.23 |
 | Courbe | `courbe(series, o)` dans `socle.js` : courbe SVG commune (mesure, consigne en pointillé, bandeau de chauffe, trous coupés), reprise des radiateurs | ✅ 0.23 |
 | Calendrier | `SOCLE.calendrier(el, max)` dans `socle.js` : choix d'un jour sur un mois, en français, repris des radiateurs (2.3.1) ; `el.value` et « change » comme une liste | ✅ 0.28 |
 | Météo | température extérieure lue par le téléphone chez Open-Meteo (comme le spa) ; le module ne garde que le lieu | ✅ 0.21 |
 | Sécurité | actions (POST) acceptées seulement depuis l'application (en-tête X-Socle, contre les pages piégées), versions signées (ECDSA P-256) vérifiées avant installation | ✅ 0.9 |
 | Surveillance | contrôle du réseau toutes les 15 min (connexion libre, ping de la box), redémarrage après 30 min sans réseau (repris du spa) | ✅ 0.9 |
-| Mode production | pour un appareil piloté par Home Assistant (`Identite::modeProduction`) : au redémarrage, `noyau().production()` ; l'appareil ne démarre ni ses pages ni ses fonctions de dépannage, l'application se réduit à Home Assistant, Wi-Fi et mise à jour, le journal aux erreurs et avertissements (40 lignes, mémoire rendue). Quitté après un plantage | ✅ 0.37 |
+| Mode production | pour un appareil piloté par Home Assistant (`Identite::modeProduction`) : au redémarrage, `noyau().production()` ; l'appareil ne démarre ni ses pages ni ses fonctions de dépannage, l'application se réduit à Home Assistant, Wi-Fi et mise à jour, le journal aux erreurs et avertissements (40 lignes, mémoire rendue). Quitté après un plantage. Avec `-Wl,--wrap=esp_wifi_init` dans les `build_flags` de l'appareil, la réserve du Wi-Fi y est limitée (0.39) | ✅ 0.37 |
 | Sauvegarde | export et restauration des paramètres (fichier texte), sans historique, journal ni mots de passe | ✅ 0.9 |
 | Interface | style du spa, en-tête, menu Plus, pages communes, dépannage protégé (0000), outil d'assemblage | ✅ 0.6 |
 
@@ -32,7 +34,7 @@ platform = espressif32@6.9.0
 framework = arduino
 board = esp32dev
 board_build.partitions = min_spiffs.csv
-lib_deps = https://github.com/fquillerier/esp32-socle.git#576aa97bd042d4c7dd28794df107ac7ea107e841  ; socle 0.6.0
+lib_deps = https://github.com/fquillerier/esp32-socle.git#<commit>  ; numéro complet du commit
 ```
 
 Chaque appareil fixe la version du socle qu'il utilise, par le numéro de commit (comme le spa pour ses

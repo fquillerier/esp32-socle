@@ -9,7 +9,7 @@
 //      répondre en moins de 8 s.
 //      Après un échec, nouvel essai toutes les 2 min, redémarrage au 3e.
 //    La raison d'un redémarrage est dans le journal.
-//  - Chaque minute : mémoire libre sous 16 Ko ou plus grand bloc sous 6 Ko, 3 min de suite : redémarrage.
+//  - Chaque minute : mémoire utilisable sous 8 Ko ou plus grand bloc sous 4 Ko, 3 min de suite : redémarrage.
 //  - Wi-Fi absent 30 min (et personne sur le point d'accès de réglage) : redémarrage.
 //  - Signe de vie toutes les 10 min en mémoire flash (heure, durée de fonctionnement, mémoire, Wi-Fi). Après un
 //    démarrage qui n'a pas été demandé (débranchement, plantage, chien de garde), le journal donne le dernier :

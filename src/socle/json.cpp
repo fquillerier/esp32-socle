@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 namespace socle {
 
@@ -48,6 +49,16 @@ std::string jsonNombre1(float v) {
 }
 
 std::string jsonNombreOuNull(bool present, float v) { return present ? jsonNombre1(v) : "null"; }
+
+std::string jsonDate(uint32_t epoch) {
+    if (!epoch) return "null";
+    time_t t = epoch;
+    struct tm utc;
+    gmtime_r(&t, &utc);
+    char b[32];
+    strftime(b, sizeof(b), "\"%Y-%m-%dT%H:%M:%S+00:00\"", &utc);
+    return b;
+}
 
 // Position juste après les deux-points de `cle` (dans `objet` si donné), ou npos ; `fin` = fin de la zone.
 static size_t chercherValeur(const std::string& doc, const char* objet, const char* cle, size_t& fin) {

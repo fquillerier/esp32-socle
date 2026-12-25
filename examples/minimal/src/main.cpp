@@ -3,13 +3,14 @@
 
 #include "webui.h"  // généré : python3 outils/assembler.py ... --entete examples/minimal/src/webui.h
 
-static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/esp32-socle", "Exemple-Setup"};
+static const socle::Identite ID = {"exemple", "Exemple", "0.1.0", "fquillerier/esp32-socle", "Exemple-Setup", nullptr, true};
 
 struct Releve {
     uint32_t t;
     int16_t rssi;
 };
 static socle::Historique g_hist;
+static socle::HaModule g_ha("", true);
 static socle::StockageFichier g_fichier("/hist.bin");
 
 void setup() {
@@ -34,7 +35,10 @@ void setup() {
             });
         },
         false);
+    g_ha.abonner();
     socle::mqtt().quandConnecte([] {
+        g_ha.decouverte(socle::mqtt().jsonAppareil("Exemple"));
+        g_ha.etats("Exemple");
         socle::mqtt().decouverte("sensor", "rssi",
                                  "{\"name\":\"Signal Wi-Fi\",\"uniq_id\":\"exemple_rssi\",\"stat_t\":\"exemple/rssi\","
                                  "\"unit_of_meas\":\"dBm\",\"dev\":" +
@@ -48,6 +52,12 @@ void setup() {
         if (r.t) g_hist.ajouter(&r);
         socle::mqtt().publier("exemple/rssi", std::to_string(r.rssi));
     });
+    socle::etape(
+        "alertes",
+        [] {
+            if (socle::mqtt().connecte()) g_ha.alertes();
+        },
+        1000);
 }
 
 void loop() { socle::boucle(); }

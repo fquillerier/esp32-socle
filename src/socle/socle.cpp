@@ -6,6 +6,7 @@
 #include "https.h"
 #include "json.h"
 #include "maj.h"
+#include "memoire.h"
 #include "meteo.h"
 #include "mqtt.h"
 #include "reseau.h"
@@ -29,27 +30,24 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         "/api/module", HTTP_GET,
         [&w] {
             const Identite& i = noyau().identite();
-            // Mémoire : celle des données courantes. Les mesures de ESP.* comptent en plus environ 41 Ko réservés au
-            // code.
-            std::string j = "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
-                            ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
-                            ",\"point_acces\":" + jsonTexte(i.pointAcces) +
-                            ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
-                            ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
-                            ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
-                            ",\"tas\":" + std::to_string(heap_caps_get_free_size(MALLOC_CAP_DEFAULT)) +
-                            ",\"tas_min\":" + std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT)) +
-                            ",\"tas_total\":" + std::to_string(heap_caps_get_total_size(MALLOC_CAP_DEFAULT)) +
-                            ",\"bloc\":" + std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT)) +
-                            ",\"auth\":" + jsonBool(w.motDePasseDefini()) + ",\"connecte\":" + jsonBool(w.connecte()) +
-                            ",\"sessions\":" + std::to_string(w.sessions()) +
-                            ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
-                            ",\"rssi\":" + std::to_string(reseau().rssi()) +
-                            ",\"qualite\":" + jsonTexte(Reseau::qualite(reseau().rssi())) +
-                            "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
-                            ",\"connecte\":" + jsonBool(mqtt().connecte()) + ",\"echange\":" + mqtt().jsonEchange() +
-                            "},\"production\":" + (i.modeProduction ? jsonBool(noyau().productionReglee()) : "null") +
-                            ",\"maj\":" + maj().jsonEtat() + ",\"meteo\":" + meteo().jsonEtat() + "}";
+            std::string j =
+                "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
+                ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
+                ",\"point_acces\":" + jsonTexte(i.pointAcces) +
+                ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
+                ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
+                ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
+                ",\"tas\":" + std::to_string(memoireLibre()) + ",\"tas_min\":" + std::to_string(memoireMin()) +
+                ",\"tas_total\":" + std::to_string(heap_caps_get_total_size(MALLOC_CAP_DEFAULT)) +
+                ",\"bloc\":" + std::to_string(memoireBloc()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
+                ",\"connecte\":" + jsonBool(w.connecte()) + ",\"sessions\":" + std::to_string(w.sessions()) +
+                ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
+                ",\"rssi\":" + std::to_string(reseau().rssi()) +
+                ",\"qualite\":" + jsonTexte(Reseau::qualite(reseau().rssi())) +
+                "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) + ",\"connecte\":" + jsonBool(mqtt().connecte()) +
+                ",\"echange\":" + mqtt().jsonEchange() +
+                "},\"production\":" + (i.modeProduction ? jsonBool(noyau().productionReglee()) : "null") +
+                ",\"maj\":" + maj().jsonEtat() + ",\"meteo\":" + meteo().jsonEtat() + "}";
             w.json(j);
         },
         false);

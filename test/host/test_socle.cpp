@@ -310,6 +310,8 @@ int main() {
     CHECK(jsonTexte("Pièce é") == "\"Pièce é\"", "UTF-8 conservé");
     CHECK(jsonTexte(std::string("\x01")) == "\"\\u0001\"", "contrôle");
     CHECK(jsonNombre1(20.46f) == "20.5" && jsonNombre1(-0.01f) == "0.0", "nombres : %s", jsonNombre1(-0.01f).c_str());
+    CHECK(jsonDate(1766678400) == "\"2025-12-25T16:00:00+00:00\"" && jsonDate(0) == "null", "date : %s",
+          jsonDate(1766678400).c_str());
     CHECK(jsonNombreOuNull(false, 1) == "null", "null");
 
     {
