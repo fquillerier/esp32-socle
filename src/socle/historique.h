@@ -20,12 +20,22 @@
 
 namespace socle {
 
+// Octets à remplacer dans le fichier, à partir de `position`.
+struct Morceau {
+    size_t position;
+    const void* donnees;
+    size_t n;
+};
+
 class Stockage {
   public:
     virtual ~Stockage() {}
     virtual bool lire(size_t position, void* donnees, size_t n) = 0;
     virtual bool ecrire(size_t position, const void* donnees, size_t n) = 0;
     virtual bool vider(size_t tailleTotale) = 0;  // remet à zéro et réserve la place (format changé, abîmé)
+    // Remplace les `n` morceaux (positions croissantes, sans recouvrement) d'un fichier de `tailleTotale` octets :
+    // tous, ou aucun en cas d'échec.
+    virtual bool remplacer(const Morceau* m, size_t n, size_t tailleTotale) = 0;
 };
 
 class Historique {
@@ -54,13 +64,12 @@ class Historique {
         uint16_t version, taille;
         uint32_t capacite, tete, nombre;
     };
-    bool ecrireEntete();
 
     Stockage* s_ = nullptr;
     size_t taille_ = 0;
     uint32_t cap_ = 0, tete_ = 0, nombre_ = 0;  // tete : prochaine place à écrire
     uint16_t version_ = 0;
-    uint8_t attente_[EN_ATTENTE_MAX][TAILLE_MAX];
+    uint8_t attente_[EN_ATTENTE_MAX * TAILLE_MAX];  // à la suite, tous les taille_ octets
     size_t nAttente_ = 0;
     uint32_t perdus_ = 0;
 };

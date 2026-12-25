@@ -23,12 +23,8 @@ bool Historique::ouvrir(Stockage* s, size_t tailleEnreg, uint32_t capacite, uint
     }
     tete_ = nombre_ = 0;  // nouveau, abîmé ou format changé : on repart de zéro
     s_->vider(tailleFichier(taille_, cap_));
-    return ecrireEntete();
-}
-
-bool Historique::ecrireEntete() {
-    Entete e{MAGIE, version_, (uint16_t)taille_, cap_, tete_, nombre_};
-    return s_->ecrire(0, &e, sizeof(e));
+    Entete neuve{MAGIE, version_, (uint16_t)taille_, cap_, 0, 0};
+    return s_->ecrire(0, &neuve, sizeof(neuve));
 }
 
 size_t Historique::tailleFichier(size_t tailleEnreg, uint32_t capacite) {
@@ -39,25 +35,28 @@ void Historique::ajouter(const void* enreg) {
     if (!s_) return;
     if (nAttente_ >= EN_ATTENTE_MAX && !ecrire()) {
         // Écriture impossible et file pleine : le plus ancien laisse sa place (jamais de mémoire en plus).
-        memmove(attente_[0], attente_[1], (EN_ATTENTE_MAX - 1) * TAILLE_MAX);
+        memmove(attente_, attente_ + taille_, (EN_ATTENTE_MAX - 1) * taille_);
         nAttente_ = EN_ATTENTE_MAX - 1;
         perdus_++;
     }
-    memcpy(attente_[nAttente_++], enreg, taille_);
+    memcpy(attente_ + nAttente_++ * taille_, enreg, taille_);
 }
 
 bool Historique::ecrire() {
     if (!s_ || !nAttente_) return true;
-    // Les enregistrements vont aux places qui suivent la tête ; la tête et le nombre n'avancent qu'une fois tout écrit,
-    // en-tête compris. Un échec laisse le fichier lisible tel qu'avant et les enregistrements en attente.
-    uint32_t tete = tete_, nombre = nombre_;
-    for (size_t i = 0; i < nAttente_; i++) {
-        if (!s_->ecrire(sizeof(Entete) + (size_t)tete * taille_, attente_[i], taille_)) return false;
-        tete = (tete + 1) % cap_;
-        if (nombre < cap_) nombre++;
-    }
-    Entete e{MAGIE, version_, (uint16_t)taille_, cap_, tete, nombre};
-    if (!s_->ecrire(0, &e, sizeof(e))) return false;
+    // En-tête et enregistrements en un seul passage : LittleFS recopie le fichier à chaque écriture, et une écriture
+    // par relevé bloquait le spa 1,5 s toutes les 30 min. Un échec laisse le fichier tel qu'avant et tout reste en
+    // attente.
+    const uint32_t n = nAttente_ < cap_ ? (uint32_t)nAttente_ : cap_;  // plus que la capacité : les plus récents
+    const uint8_t* source = attente_ + (nAttente_ - n) * taille_;
+    const uint32_t fin = n < cap_ - tete_ ? n : cap_ - tete_;  // jusqu'au bout du fichier, la suite au début
+    const uint32_t tete = (tete_ + n) % cap_, nombre = nombre_ + n < cap_ ? nombre_ + n : cap_;
+    const Entete e{MAGIE, version_, (uint16_t)taille_, cap_, tete, nombre};
+    Morceau m[3] = {{0, &e, sizeof(e)}};
+    size_t nm = 1;
+    if (n > fin) m[nm++] = {sizeof(Entete), source + fin * taille_, (n - fin) * taille_};
+    m[nm++] = {sizeof(Entete) + (size_t)tete_ * taille_, source, fin * taille_};
+    if (!s_->remplacer(m, nm, tailleFichier(taille_, cap_))) return false;
     tete_ = tete;
     nombre_ = nombre;
     nAttente_ = 0;
@@ -85,8 +84,8 @@ void Historique::parcourir(uint32_t depuis, const std::function<void(const uint8
     }
     for (size_t i = 0; i < nAttente_; i++) {
         uint32_t t;
-        memcpy(&t, attente_[i], 4);
-        if (t >= depuis) f(attente_[i]);
+        memcpy(&t, attente_ + i * taille_, 4);
+        if (t >= depuis) f(attente_ + i * taille_);
     }
 }
 
