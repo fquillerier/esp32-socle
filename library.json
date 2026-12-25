@@ -1,6 +1,6 @@
 {
   "name": "esp32-socle",
-  "version": "0.37.1",
+  "version": "0.37.2",
   "description": "Socle commun des modules ESP32 (spa, radiateurs, ...) : réseau, application web, mise à jour en ligne, MQTT et Home Assistant, historique, journal.",
   "keywords": [
     "esp32",

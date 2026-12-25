@@ -29,16 +29,18 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         "/api/module", HTTP_GET,
         [&w] {
             const Identite& i = noyau().identite();
+            // Mémoire : celle des données courantes. Les mesures de ESP.* comptent en plus environ 41 Ko réservés au
+            // code.
             std::string j = "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
                             ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
                             ",\"point_acces\":" + jsonTexte(i.pointAcces) +
                             ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
                             ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
                             ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
-                            ",\"tas\":" + std::to_string(ESP.getFreeHeap()) +
-                            ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
-                            ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
-                            ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) +
+                            ",\"tas\":" + std::to_string(heap_caps_get_free_size(MALLOC_CAP_DEFAULT)) +
+                            ",\"tas_min\":" + std::to_string(heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT)) +
+                            ",\"tas_total\":" + std::to_string(heap_caps_get_total_size(MALLOC_CAP_DEFAULT)) +
+                            ",\"bloc\":" + std::to_string(heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT)) +
                             ",\"auth\":" + jsonBool(w.motDePasseDefini()) + ",\"connecte\":" + jsonBool(w.connecte()) +
                             ",\"sessions\":" + std::to_string(w.sessions()) +
                             ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
