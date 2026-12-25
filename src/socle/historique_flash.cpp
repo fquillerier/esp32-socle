@@ -39,6 +39,44 @@ bool StockageFichier::vider(size_t tailleTotale) {
     return fait == tailleTotale;
 }
 
+bool StockageFichier::remplacer(const Morceau* m, size_t n, size_t tailleTotale) {
+    static uint8_t tampon[512];
+    const String neuf = copie();
+    File de = LittleFS.open(chemin_, "r");
+    File vers = LittleFS.open(neuf, "w");
+    bool ok = de && vers && de.size() == tailleTotale;
+    size_t pos = 0;
+    for (size_t i = 0; ok && i <= n; i++) {
+        const size_t jusque = i < n ? m[i].position : tailleTotale;
+        if (pos < jusque) ok = de.seek(pos);
+        while (ok && pos < jusque) {
+            size_t k = jusque - pos < sizeof(tampon) ? jusque - pos : sizeof(tampon);
+            ok = de.read(tampon, k) == k && vers.write(tampon, k) == k;
+            pos += k;
+        }
+        if (ok && i < n) {
+            ok = vers.write((const uint8_t*)m[i].donnees, m[i].n) == m[i].n;
+            pos += m[i].n;
+        }
+    }
+    if (de) de.close();
+    if (vers) vers.close();
+    // close() ne dit pas si l'écriture a échoué (flash pleine) : la taille enregistrée, elle, le montre.
+    if (ok) {
+        File f = LittleFS.open(neuf, "r");
+        ok = f && f.size() == tailleTotale;
+        if (f) f.close();
+    }
+    ok = ok && LittleFS.rename(neuf, chemin_);
+    if (!ok) effacerCopie();
+    return ok;
+}
+
+void StockageFichier::effacerCopie() {
+    const String neuf = copie();
+    if (LittleFS.exists(neuf)) LittleFS.remove(neuf);
+}
+
 // LittleFS recopie un fichier modifié : il faut autant de place libre que sa taille. Dans la partition de 128 Ko,
 // au-delà de 40 Ko l'écriture finit par échouer (radiateurs 1.9.2 : 72 Ko, « Historique non enregistré »).
 static const size_t TAILLE_MAX_FICHIER = 40 * 1024;
@@ -69,6 +107,7 @@ bool historiqueFlash(Historique& h, StockageFichier& s, size_t tailleEnreg, uint
         noyau().journal('E', "Mémoire flash (LittleFS) illisible : historique désactivé");
         return false;
     }
+    s.effacerCopie();
     bool ok = h.ouvrir(&s, tailleEnreg, capacite, version);
     // 0.25.1 : la ligne de démarrage (« Historique : N relevés en flash ») est écrite par l'appareil, comme sur les
     // radiateurs ; le socle ne note plus que l'échec (avant : deux lignes Historique à chaque démarrage du spa).
