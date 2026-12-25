@@ -203,6 +203,17 @@ static void testAutomate(uint32_t depart) {
     CHECK(!a.ajouter("trop", [] {}), "liste pleine refusée");
 }
 
+// Morceaux écrits dans une mémoire qui tient lieu de fichier ; vrai s'ils sont croissants et sans recouvrement.
+static bool appliquer(std::string& d, const Morceau* m, size_t n, size_t taille) {
+    size_t libre = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (m[i].position < libre || m[i].position + m[i].n > taille || taille != d.size()) return false;
+        memcpy(&d[m[i].position], m[i].donnees, m[i].n);
+        libre = m[i].position + m[i].n;
+    }
+    return true;
+}
+
 int main() {
     testTunnel();
     testAutomate(0);
@@ -422,6 +433,10 @@ int main() {
                 d.assign(t, '\0');
                 return true;
             }
+            bool remplacer(const Morceau* m, size_t n, size_t t) override {
+                ecritures++;
+                return appliquer(d, m, n, t);
+            }
         } mem;
         struct E {
             uint32_t t;
@@ -438,7 +453,7 @@ int main() {
         int vus = 0;
         h.parcourir(1002, [&](const uint8_t*) { vus++; });
         CHECK(vus == 3, "parcours en attente compris : %d", vus);
-        CHECK(h.ecrire() && h.enAttente() == 0, "écriture groupée");
+        CHECK(h.ecrire() && h.enAttente() == 0 && mem.ecritures == 2, "4 enregistrements et l'en-tête : un passage");
         for (uint32_t i = 5; i <= 13; i++) {
             E e{1000 + i, (int16_t)(200 + i), 0, 0};
             h.ajouter(&e);
@@ -458,6 +473,53 @@ int main() {
         CHECK(h2.ouvrir(&mem, sizeof(E), 10, 1) && h2.nombre() == 10, "relu après redémarrage");
         Historique h3;
         CHECK(h3.ouvrir(&mem, sizeof(E), 10, 2) && h3.nombre() == 0, "format changé : effacé");
+    }
+
+    // Historique : même contenu qu'un anneau de référence, relu après chaque écriture (tour du fichier, lots de 1 à 64)
+    {
+        struct Anneau : Stockage {
+            std::string d;
+            bool lire(size_t p, void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(o, d.data() + p, k);
+                return true;
+            }
+            bool ecrire(size_t p, const void* o, size_t k) override {
+                if (p + k > d.size()) return false;
+                memcpy(&d[p], o, k);
+                return true;
+            }
+            bool vider(size_t t) override {
+                d.assign(t, '\0');
+                return true;
+            }
+            bool remplacer(const Morceau* m, size_t n, size_t t) override { return appliquer(d, m, n, t); }
+        };
+        for (uint32_t cap : {1u, 7u, 64u, 100u}) {
+            Anneau mem;
+            Historique h;
+            h.ouvrir(&mem, 12, cap, 1);
+            uint32_t t = 0;
+            bool bon = true;
+            for (int lot = 0; bon && lot < 300; lot++) {
+                for (int k = 0; k <= lot * 37 % 64; k++) {
+                    uint32_t e[3] = {++t, t * 3, ~t};
+                    h.ajouter(e);
+                }
+                bon = h.ecrire() && h.enAttente() == 0;
+                Historique relu;
+                bon = bon && relu.ouvrir(&mem, 12, cap, 1) && relu.nombre() == (t < cap ? t : cap);
+                uint32_t attendu = t < cap ? 1 : t - cap + 1;
+                relu.parcourir(0, [&](const uint8_t* p) {
+                    uint32_t e[3];
+                    memcpy(e, p, sizeof(e));
+                    bon = bon && e[0] == attendu && e[1] == attendu * 3 && e[2] == ~attendu;
+                    attendu++;
+                });
+                bon = bon && attendu == t + 1;
+            }
+            CHECK(bon, "anneau de %u enregistrements", (unsigned)cap);
+        }
     }
 
     // Historique : lecture par paquets (0.28.2), fichier plein et tête au milieu
@@ -480,6 +542,7 @@ int main() {
                 d.assign(t, '\0');
                 return true;
             }
+            bool remplacer(const Morceau* m, size_t n, size_t t) override { return appliquer(d, m, n, t); }
         } mem;
         struct E {
             uint32_t t, v;
@@ -522,6 +585,7 @@ int main() {
                 d.assign(t, '\0');
                 return true;
             }
+            bool remplacer(const Morceau* m, size_t n, size_t t) override { return !enPanne && appliquer(d, m, n, t); }
         } mem;
         struct E {
             uint32_t t;
