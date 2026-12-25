@@ -17,6 +17,10 @@
 
 namespace socle {
 
+// Un seul gestionnaire web à la fois (boucle principale). 6 Ko : l'état courant y tient ; 1 Ko en mode production.
+static char* g_flux = nullptr;
+static size_t g_fluxTaille = 0;
+
 static const uint32_t ENVOI_MAX_MS = 180000UL;   // réception d'un fichier de mise à jour
 static const uint32_t REPONSE_MAX_MS = 15000UL;  // envoi d'une réponse, toutes écritures comprises
 static uint32_t g_requeteMs = 0;                 // début de la requête en cours
@@ -400,10 +404,6 @@ bool Web::depuisApplication() {
                    "{\"ok\":false,\"error\":\"action refusée : elle ne vient pas de l'application\"}");
     return false;
 }
-
-// Un seul gestionnaire web à la fois (boucle principale). 6 Ko : l'état courant y tient ; 1 Ko en mode production.
-static char* g_flux = nullptr;
-static size_t g_fluxTaille = 0;
 
 void Web::Flux::envoyer() {
     if (!enMorceaux_) {
