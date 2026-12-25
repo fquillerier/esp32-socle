@@ -1,6 +1,6 @@
 #include "noyau.h"
 
-#include <esp_heap_caps.h>
+#include <esp_heap_caps_init.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
