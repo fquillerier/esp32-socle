@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <vector>
+
 #include "json.h"
 
 namespace socle {
@@ -19,22 +21,30 @@ void copieUtf8(char* dst, size_t cap, const char* src) {
     dst[n] = 0;
 }
 
-void Journal::attacher(MemoireJournal* m) {
+void Journal::attacher(MemoireJournal* m, bool production) {
     m_ = m;
     if (!m_) return;
-    bool ok = m_->magie == JOURNAL_MAGIE;
+    const size_t voulu = production ? JOURNAL_LIGNES_PRODUCTION : JOURNAL_LIGNES;
+    cap_ = m_->magie == JOURNAL_MAGIE_PRODUCTION ? JOURNAL_LIGNES_PRODUCTION : JOURNAL_LIGNES;
+    bool ok = m_->magie == JOURNAL_MAGIE || m_->magie == JOURNAL_MAGIE_PRODUCTION;
     // Contrôle de cohérence : la ligne la plus récente doit porter le numéro annoncé.
-    if (ok && m_->seq) ok = m_->lignes[m_->seq % JOURNAL_LIGNES].seq == m_->seq;
-    if (!ok) {
-        memset(m_, 0, sizeof(*m_));
-        m_->magie = JOURNAL_MAGIE;
-    }
+    if (ok && m_->seq) ok = place(m_->seq).seq == m_->seq;
+    if (ok && cap_ == voulu) return;
+    std::vector<LigneJournal> reprises(ok ? JOURNAL_LIGNES_PRODUCTION : 0);
+    reprises.resize(copier(reprises.data(), reprises.size()));
+    cap_ = voulu;
+    restaurer(reprises.data(), reprises.size());
+}
+
+void Journal::vider() {
+    memset(m_, 0, offsetof(MemoireJournal, lignes) + cap_ * sizeof(LigneJournal));
+    m_->magie = cap_ == JOURNAL_LIGNES ? JOURNAL_MAGIE : JOURNAL_MAGIE_PRODUCTION;
 }
 
 uint32_t Journal::ajouter(char type, const char* texte, uint32_t epoch, uint32_t ms) {
     if (!m_) return 0;
     m_->seq++;
-    LigneJournal& l = m_->lignes[m_->seq % JOURNAL_LIGNES];
+    LigneJournal& l = place(m_->seq);
     l.seq = m_->seq;
     l.ms = ms;
     l.epoch = epoch;
@@ -45,8 +55,8 @@ uint32_t Journal::ajouter(char type, const char* texte, uint32_t epoch, uint32_t
 }
 
 const LigneJournal* Journal::ligne(uint32_t seq) const {
-    if (!m_ || !seq || seq > m_->seq || m_->seq - seq >= JOURNAL_LIGNES) return nullptr;
-    const LigneJournal& l = m_->lignes[seq % JOURNAL_LIGNES];
+    if (!m_ || !seq || seq > m_->seq || m_->seq - seq >= cap_) return nullptr;
+    const LigneJournal& l = place(seq);
     return l.seq == seq ? &l : nullptr;
 }
 
@@ -106,12 +116,11 @@ size_t Journal::copier(LigneJournal* sortie, size_t n) const {
 
 void Journal::restaurer(const LigneJournal* lignes, size_t n) {
     if (!m_) return;
-    memset(m_, 0, sizeof(*m_));
-    m_->magie = JOURNAL_MAGIE;
+    vider();
     for (size_t i = 0; i < n; i++) {
         if (!lignes[i].seq || lignes[i].seq <= m_->seq) continue;  // dans l'ordre, sans doublon
         m_->seq = lignes[i].seq;
-        m_->lignes[m_->seq % JOURNAL_LIGNES] = lignes[i];
+        place(m_->seq) = lignes[i];
     }
 }
 

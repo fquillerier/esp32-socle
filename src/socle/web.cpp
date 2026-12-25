@@ -40,6 +40,7 @@ void Web::demarrer(uint16_t port) {
     if (serveur_) return;
     mdp_ = noyau().reglagesSocle().getString("mdp", "");
     noyau().reglagesSocle().getBytes("sessions", sessions_, sizeof(sessions_));
+    g_flux = noyau().tamponWeb(g_fluxTaille);
     serveur_ = new ServeurWeb(port);
     static const char* ENTETES[] = {"X-Socle", "Cookie", "If-None-Match"};
     serveur_->collectHeaders(ENTETES, 3);
@@ -126,6 +127,11 @@ void Web::demarrer(uint16_t port) {
         automate().detail(u.c_str());
         // Mode installation : les routes de l'appareil n'existent pas ; sans cela, elles recevraient la page.
         if (occupe_ && u.startsWith("/api/")) return repondreOccupe();
+        // Mode production : de même, mais elles n'existeront pas plus tard.
+        if (noyau().production() && u.startsWith("/api/")) {
+            serveur_->send(404, "application/json", "{\"ok\":false,\"error\":\"arrêté en mode production\"}");
+            return;
+        }
         // Écran d'accueil (iPhone, Android) : manifeste et icône. Sans eux, iOS demande plusieurs icônes au
         // lancement et recevait chaque fois la page entière (50 Ko) : la page elle-même pouvait ne pas s'ouvrir.
         if (u == "/manifest.webmanifest") {
@@ -395,7 +401,9 @@ bool Web::depuisApplication() {
     return false;
 }
 
-static char g_flux[6144];  // un seul gestionnaire web à la fois (boucle principale) ; l'état courant y tient
+// Un seul gestionnaire web à la fois (boucle principale). 6 Ko : l'état courant y tient ; 1 Ko en mode production.
+static char* g_flux = nullptr;
+static size_t g_fluxTaille = 0;
 
 void Web::Flux::envoyer() {
     if (!enMorceaux_) {
@@ -410,8 +418,8 @@ void Web::Flux::envoyer() {
 
 Web::Flux& Web::Flux::ajouter(const char* t, size_t n) {
     while (n) {
-        if (n_ == sizeof(g_flux)) envoyer();
-        size_t k = n < sizeof(g_flux) - n_ ? n : sizeof(g_flux) - n_;
+        if (n_ == g_fluxTaille) envoyer();
+        size_t k = n < g_fluxTaille - n_ ? n : g_fluxTaille - n_;
         memcpy(g_flux + n_, t, k);
         n_ += k;
         t += k;
@@ -424,10 +432,10 @@ Web::Flux& Web::Flux::f(const char* fmt, ...) {
     for (int essai = 0; essai < 2; essai++) {
         va_list ap;
         va_start(ap, fmt);
-        int k = vsnprintf(g_flux + n_, sizeof(g_flux) - n_, fmt, ap);
+        int k = vsnprintf(g_flux + n_, g_fluxTaille - n_, fmt, ap);
         va_end(ap);
         if (k < 0) return *this;
-        if ((size_t)k < sizeof(g_flux) - n_) {
+        if ((size_t)k < g_fluxTaille - n_) {
             n_ += k;
             return *this;
         }

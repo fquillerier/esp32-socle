@@ -35,6 +35,41 @@
   <!-- Météo extérieure : placée en bas de l'accueil par le script (lue par le téléphone chez Open-Meteo) -->
   <section class="wxcard hide" id="wx"><span class="wxi" id="wxIcon"></span><span id="wxTxt"></span></section>
 
+  <!-- Mode production : la seule page du module, avec Home Assistant, Wi-Fi et Mise à jour -->
+  <section class="view" id="v-prod">
+    <div id="pr-attente"><p class="small" role="status">Connexion au module…</p><i></i><i></i><i></i><i></i></div>
+    <div id="pr-page">
+    <section class="card" id="pr-mode">
+      <div class="chead"><h2>Mode production</h2><span class="cst ok">Actif</span></div>
+      <p id="pr-texte"></p>
+      <button class="btn wide pr-quitter">Quitter le mode production</button>
+    </section>
+    <section class="card" id="pr-coupe" role="alert">
+      <h2>Home Assistant ne répond plus</h2>
+      <p id="pr-coupetxt"></p>
+      <button class="btn primary wide pr-quitter">Rouvrir l'application complète</button>
+    </section>
+    <section class="card">
+      <div class="chead"><h2>Home Assistant</h2><span class="cst" id="pr-ha">—</span></div>
+      <div class="kv"><span>Serveur</span><b id="pr-hote">—</b></div>
+      <div class="kv"><span>Dernier échange</span><b id="pr-vu">—</b></div>
+      <button class="btn wide" data-go="ha">Modifier la connexion</button>
+    </section>
+    <section class="card">
+      <div class="chead"><h2>Wi-Fi</h2><span class="cst" id="pr-wifi">—</span></div>
+      <div class="kv"><span>Réseau</span><b id="pr-ssid">—</b></div>
+      <div class="kv"><span>Signal</span><b id="pr-rssi">—</b></div>
+      <button class="btn wide" data-go="wifi">Changer de réseau</button>
+    </section>
+    <section class="card">
+      <div class="chead"><h2>Mise à jour</h2><span class="cst" id="pr-maj"></span></div>
+      <div class="kv"><span>Version installée</span><b id="pr-ver">—</b></div>
+      <button class="btn wide" data-go="maj">Rechercher une mise à jour</button>
+    </section>
+    <button class="lnk" id="pr-journal">Télécharger le journal</button>
+    </div>
+  </section>
+
   <!-- ===================== Plus ===================== -->
   <section class="view" id="v-plus">
 <!--APPAREIL:MENU-->
@@ -128,6 +163,13 @@
       <label class="fld">Mot de passe<input type="password" id="mq-mdp" maxlength="64" autocomplete="new-password"></label>
       <button class="btn primary" id="mq-ok">Enregistrer</button>
       <p class="small" id="mq-err"></p>
+    </section>
+    <section class="card" id="pr-carte" hidden>
+      <div class="chead"><h2>Mode production</h2><label class="sw"><input type="checkbox" id="pr-actif" aria-label="Mode production"><span></span></label></div>
+      <p>Le module ne garde que Home Assistant, le Wi-Fi et la mise à jour. Tout le reste se fait dans Home Assistant.</p>
+      <h3>Continue de tourner</h3><ul class="oui" id="pr-oui"></ul>
+      <h3>S'arrête</h3><ul class="non" id="pr-non"></ul>
+      <p class="small">Les relevés enregistrés sont conservés. Vous pouvez quitter ce mode ici ou dans Home Assistant.</p>
     </section>
   </section>
 

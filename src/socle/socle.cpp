@@ -29,49 +29,62 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
         "/api/module", HTTP_GET,
         [&w] {
             const Identite& i = noyau().identite();
-            std::string j =
-                "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
-                ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
-                ",\"point_acces\":" + jsonTexte(i.pointAcces) +
-                ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
-                ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
-                ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
-                ",\"tas\":" + std::to_string(ESP.getFreeHeap()) +
-                ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
-                ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
-                ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) + ",\"auth\":" + jsonBool(w.motDePasseDefini()) +
-                ",\"connecte\":" + jsonBool(w.connecte()) + ",\"sessions\":" + std::to_string(w.sessions()) +
-                ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
-                ",\"rssi\":" + std::to_string(reseau().rssi()) + "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
-                ",\"connecte\":" + jsonBool(mqtt().connecte()) + "},\"maj\":" + maj().jsonEtat() +
-                ",\"meteo\":" + meteo().jsonEtat() + "}";
+            std::string j = "{\"nom\":" + jsonTexte(i.nom) + ",\"titre\":" + jsonTexte(g_titre.c_str()) +
+                            ",\"version\":" + jsonTexte(i.version) + ",\"variante\":" + jsonTexte("complet") +
+                            ",\"point_acces\":" + jsonTexte(i.pointAcces) +
+                            ",\"uptime\":" + std::to_string(noyau().secondesDepuisDemarrage()) +
+                            ",\"raison\":" + jsonTexte(noyau().raisonDemarrage()) +
+                            ",\"demarrages\":" + std::to_string(noyau().numeroDemarrage()) +
+                            ",\"tas\":" + std::to_string(ESP.getFreeHeap()) +
+                            ",\"tas_min\":" + std::to_string(ESP.getMinFreeHeap()) +
+                            ",\"tas_total\":" + std::to_string(ESP.getHeapSize()) +
+                            ",\"bloc\":" + std::to_string(ESP.getMaxAllocHeap()) +
+                            ",\"auth\":" + jsonBool(w.motDePasseDefini()) + ",\"connecte\":" + jsonBool(w.connecte()) +
+                            ",\"sessions\":" + std::to_string(w.sessions()) +
+                            ",\"wifi\":{\"ssid\":" + jsonTexte(reseau().ssid().c_str()) +
+                            ",\"rssi\":" + std::to_string(reseau().rssi()) +
+                            ",\"qualite\":" + jsonTexte(Reseau::qualite(reseau().rssi())) +
+                            "},\"mqtt\":{\"actif\":" + jsonBool(mqtt().actif()) +
+                            ",\"connecte\":" + jsonBool(mqtt().connecte()) + ",\"echange\":" + mqtt().jsonEchange() +
+                            "},\"production\":" + (i.modeProduction ? jsonBool(noyau().productionReglee()) : "null") +
+                            ",\"maj\":" + maj().jsonEtat() + ",\"meteo\":" + meteo().jsonEtat() + "}";
             w.json(j);
         },
         false);
-    w.route("/api/titre", HTTP_POST, [&w] {
-        String t = w.arg("t");
-        t.trim();
-        if (!t.length() || t.length() > 31) return w.erreur("nom de 1 à 31 caractères");
-        g_titre = t;
-        noyau().reglagesSocle().putString("titre", t);
-        w.ok();
-    });
-    // Durée des étapes de la boucle (dépannage).
-    w.route("/api/boucle", HTTP_GET, [&w] {
-        Automate& a = automate();
-        std::string j = "{\"tours\":" + std::to_string(a.tours()) + ",\"etapes\":[";
-        for (size_t i = 0; i < a.nombre(); i++) {
-            const Automate::Etape& e = a.etape(i);
-            j += (i ? ",{\"nom\":" : "{\"nom\":") + jsonTexte(e.nom) + ",\"max_ms\":" + std::to_string(e.maxMs) +
-                 ",\"lentes\":" + std::to_string(e.lentes) + "}";
-        }
-        w.json(j + "]}");
-    });
+    // Mode production : seuls restent le réseau, MQTT, la mise à jour et le journal. Pris en compte au redémarrage.
+    if (noyau().identite().modeProduction)
+        w.route("/api/production", HTTP_POST, [&w] {
+            bool actif = w.arg("actif") == "1";
+            if (actif && !mqtt().connecte()) return w.erreur("Home Assistant doit être connecté");
+            activerProduction(actif, "Application");
+            w.ok();
+        });
+    if (!noyau().production()) {
+        w.route("/api/titre", HTTP_POST, [&w] {
+            String t = w.arg("t");
+            t.trim();
+            if (!t.length() || t.length() > 31) return w.erreur("nom de 1 à 31 caractères");
+            g_titre = t;
+            noyau().reglagesSocle().putString("titre", t);
+            w.ok();
+        });
+        // Durée des étapes de la boucle (dépannage).
+        w.route("/api/boucle", HTTP_GET, [&w] {
+            Automate& a = automate();
+            std::string j = "{\"tours\":" + std::to_string(a.tours()) + ",\"etapes\":[";
+            for (size_t i = 0; i < a.nombre(); i++) {
+                const Automate::Etape& e = a.etape(i);
+                j += (i ? ",{\"nom\":" : "{\"nom\":") + jsonTexte(e.nom) + ",\"max_ms\":" + std::to_string(e.maxMs) +
+                     ",\"lentes\":" + std::to_string(e.lentes) + "}";
+            }
+            w.json(j + "]}");
+        });
+    }
     maj().demarrer(versionMin);
     if (!maj().enInstallation()) {
         mqtt().demarrer();
         meteo().demarrer();
-        sauvegarde().demarrer();
+        if (!noyau().production()) sauvegarde().demarrer();
     }
     reseau().demarrer();
 
@@ -87,6 +100,13 @@ void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, 
     a.ajouter("mise à jour", [] { maj().boucle(); });
     a.ajouter("MQTT", [] { mqtt().boucle(); });
     a.ajouter("surveillance", [] { surveillance().boucle(); });
+}
+
+void activerProduction(bool actif, const char* qui) {
+    if (actif == noyau().productionReglee()) return;
+    noyau().reglerProduction(actif);
+    noyau().journal('W', "%s : mode production %s, redémarrage", qui, actif ? "activé" : "quitté");
+    noyau().redemarrer(actif ? "mode production activé" : "mode production quitté", 1500);
 }
 
 void etape(const char* nom, std::function<void()> travail, uint32_t periodeMs) {

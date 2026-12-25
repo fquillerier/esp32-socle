@@ -49,7 +49,11 @@ class Mqtt {
     // Plusieurs possibles (l'appareil, la météo du socle…).
     void quandConnecte(std::function<void()> f) { quandConnecte_.push_back(f); }
 
+    // Change à chaque enregistrement des réglages : le serveur n'est peut-être plus le même.
+    uint32_t reglages() const { return reglages_; }
+
     std::string jsonEtat() const;
+    std::string jsonEchange() const;  // secondes depuis le dernier message envoyé, null : aucun depuis le démarrage
 
   private:
     static void tache(void* arg);
@@ -64,6 +68,8 @@ class Mqtt {
     uint16_t port_ = 8883;
     volatile bool connecte_ = false, reconnecte_ = false, relire_ = false, resabonner_ = false;
     String erreur_;
+    volatile uint32_t echangeMs_ = 0;  // dernier message envoyé (millis), 0 : aucun
+    uint32_t reglages_ = 0;
     std::vector<std::function<void()>> quandConnecte_;
 };
 

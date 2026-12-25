@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_system.h>
 
 #include <functional>
 #include <vector>
@@ -34,6 +35,8 @@ struct Identite {
     // de la sauvegarde). Ex. le spa : nom "jacuzzi", nomReseau "spa" donne http://spa.local ; l'ancien
     // http://jacuzzi.local répond encore. nullptr : `nom`.
     const char* nomReseau;
+    // 0.37.0 : l'appareil sait tourner sans ses pages (noyau().production()) ; l'application propose alors ce mode.
+    bool modeProduction;
     const char* hote() const { return nomReseau && *nomReseau ? nomReseau : nom; }
 };
 
@@ -80,9 +83,18 @@ class Noyau {
     void redemarrer(const char* raison, uint32_t delaiMs = 800);
     bool redemarrageDemande() const { return redemarrageA_ != 0; }
 
-    // Tâche de fond commune (6 Ko, créée une fois) : petits travaux lents hors de la boucle (contrôle du serveur
-    // web, lecture du manifeste), l'un après l'autre. Faux si la file (4 travaux) est pleine ou la tâche impossible à
-    // créer.
+    // Mode production : l'appareil, sans ses pages ni ce qui sert au dépannage, piloté par Home Assistant. Le journal
+    // ne garde que les erreurs et les alertes. production() : ce démarrage-ci ; productionReglee() : le réglage, pris
+    // en compte au démarrage suivant (voir activerProduction, socle.h).
+    bool production() const { return production_; }
+    bool productionReglee() const { return productionReglee_; }
+    void reglerProduction(bool actif);
+    // Tampon fixe des réponses web (6 Ko, 1 Ko en mode production).
+    char* tamponWeb(size_t& taille);
+
+    // Tâche de fond commune (6 Ko, 3 en mode production, créée une fois) : petits travaux lents hors de la boucle
+    // (contrôle du serveur web, lecture du manifeste), l'un après l'autre. Faux si la file (4 travaux) est pleine ou la
+    // tâche impossible à créer.
     bool enFond(void (*travail)());
 
   private:
@@ -97,6 +109,8 @@ class Noyau {
 
     void sauverJournal();
     void restaurerJournal();
+    bool lireProduction(esp_reset_reason_t r);  // vrai si un plantage vient d'y mettre fin
+    void rendreMemoire();
 
     Identite id_{};
     Journal journal_;
@@ -111,6 +125,7 @@ class Noyau {
     uint32_t redemarrageA_ = 0;
     uint32_t journalSauve_ = 0, journalSauveMs_ = 0;
     bool erreurRecente_ = false;
+    bool production_ = false, productionReglee_ = false;
     bool surveille_ = false;  // boucle inscrite au chien de garde (au premier tour)
 };
 

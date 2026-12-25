@@ -479,3 +479,14 @@ html.dark{--eco-bg:#1b2a4a;--eco:#9cbcff;--frost-bg:#0c2c3d;--frost:#8fd3ff}
 .cal .calh button{width:44px;font-size:24px;color:var(--accent)}
 .cal button.auj{font-weight:800;color:var(--accent)}.cal button.sel{background:var(--accent);color:var(--on-acc);font-weight:700}
 .cal button:disabled{opacity:.3;cursor:default}
+
+/* Mode production */
+body.prod .tabs{display:none}
+#v-prod h2,#pr-carte h2{margin:0;font-size:17px}
+#v-prod .card p,#pr-carte p:not(.small){margin:0;font-size:14px;line-height:1.5}
+#v-prod .kv{font-size:15px;padding:9px 0;border:0}#v-prod .kv span{color:var(--muted)}#v-prod .kv b{font-weight:600;text-align:right;overflow-wrap:anywhere}
+#pr-coupe{background:var(--warn-bg);color:var(--warn)}#pr-coupe h2{margin-bottom:6px}
+#pr-attente i{display:block;height:150px;border-radius:22px;background:var(--line);margin-bottom:12px}
+#pr-journal{display:block;margin:4px auto 16px;padding:12px;min-height:44px;border:0;background:none;font:inherit;font-size:15px;font-weight:600;color:var(--accent);cursor:pointer}
+#pr-carte h3{margin:14px 0 8px;font-size:13px;font-weight:600;color:var(--muted)}#pr-carte ul{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.6}#pr-carte .small{margin:14px 0 0}
+#pr-carte li:before{display:inline-block;width:22px;font-weight:700}#pr-carte .oui li:before{content:"✓";color:var(--ok)}#pr-carte .non li:before{content:"×";color:var(--muted)}

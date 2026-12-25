@@ -1,5 +1,6 @@
 #include "noyau.h"
 
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
@@ -14,8 +15,15 @@
 
 namespace socle {
 
-// Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour).
-__NOINIT_ATTR static MemoireJournal g_memoireJournal;
+// Le journal vit dans une mémoire que le redémarrage n'efface pas (crash, chien de garde, mise à jour). Le tampon des
+// réponses web est rangé juste derrière : en mode production, la fin du journal et le début de ce tampon ne servent
+// plus, et sont rendus d'un seul tenant à la mémoire libre (environ 14 Ko).
+static const size_t TAMPON_WEB = 6144, TAMPON_WEB_PRODUCTION = 1024;
+struct MemoireFixe {
+    MemoireJournal journal;
+    char web[TAMPON_WEB];
+};
+__NOINIT_ATTR static MemoireFixe g_fixe;
 // Raison d'un redémarrage demandé, lue au démarrage suivant : une seule ligne au journal (« Démarrage n°63, cause :
 // mise à jour vers 2.0.0 ») au lieu de « Redémarrage : … » puis « cause : redémarrage demandé ».
 struct RaisonRedemarrage {
@@ -40,6 +48,40 @@ Noyau& noyau() { return g_noyau; }
 Automate& automate() {
     static Automate a([]() -> uint32_t { return millis(); });
     return a;
+}
+
+char* Noyau::tamponWeb(size_t& taille) {
+    taille = production_ ? TAMPON_WEB_PRODUCTION : TAMPON_WEB;
+    return g_fixe.web + TAMPON_WEB - taille;
+}
+
+static bool plantage(esp_reset_reason_t r) {
+    return r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT;
+}
+
+// Mode production : lu une fois, au démarrage. Il cède la place au mode installation, et un plantage y met fin (sauf
+// celui d'une installation : la version en place n'est pas en cause).
+bool Noyau::lireProduction(esp_reset_reason_t r) {
+    productionReglee_ = id_.modeProduction && socle_.getBool("production", false) && socle_.getBool("mq_actif", false);
+    if (!productionReglee_) return false;
+    if (plantage(r) && !socle_.getString("maj_echec", "").length()) {
+        reglerProduction(false);
+        return true;
+    }
+    production_ = !socle_.getString("maj_apres", "").length();
+    return false;
+}
+
+void Noyau::reglerProduction(bool actif) {
+    productionReglee_ = actif;
+    socle_.putBool("production", actif);
+}
+
+void Noyau::rendreMemoire() {
+    intptr_t debut = (intptr_t)&g_fixe.journal.lignes[JOURNAL_LIGNES_PRODUCTION];
+    size_t garde;
+    intptr_t fin = (intptr_t)tamponWeb(garde);
+    if (heap_caps_add_region(debut, fin) != ESP_OK) journal('E', "Mode production : mémoire fixe non rendue");
 }
 
 static const char* texteRaison(esp_reset_reason_t r) {
@@ -94,7 +136,9 @@ void Noyau::demarrer(const Identite& id) {
     }
     g_raison.magie = 0;
 
-    journal_.attacher(&g_memoireJournal);
+    const bool abandon = lireProduction(r);
+    journal_.attacher(&g_fixe.journal, production_);
+    if (production_) rendreMemoire();
     // Après une coupure de courant la mémoire est perdue : on repart de la copie en flash.
     if (r == ESP_RST_POWERON || r == ESP_RST_BROWNOUT || journal_.dernier() == 0) restaurerJournal();
     journal_.numeroDemarrage(demarrage_);
@@ -119,7 +163,11 @@ void Noyau::demarrer(const Identite& id) {
     esp_task_wdt_init(CHIEN_DE_GARDE_DEMARRAGE_S, true);
     esp_task_wdt_add(NULL);
 
-    journal('S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_, id_.nom, id_.version);
+    // En mode production, un démarrage que personne n'a demandé doit rester visible (les lignes S n'y sont pas
+    // gardées).
+    journal(production_ && r != ESP_RST_SW ? 'W' : 'S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_,
+            id_.nom, id_.version);
+    if (abandon) journal('E', "Mode production quitté après un plantage : retour au mode complet");
 }
 
 void Noyau::boucle() {
@@ -171,11 +219,12 @@ void Noyau::journal(char type, const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(texte, sizeof(texte), fmt, ap);
     va_end(ap);
+    Serial.printf("[%c] %s\n", type, texte);
+    if (production_ && type != 'E' && type != 'W') return;
     verrouJournal(true);
     journal_.ajouter(type, texte, epoch(), millis());
     if (type == 'E') erreurRecente_ = true;
     verrouJournal(false);
-    Serial.printf("[%c] %s\n", type, texte);
 }
 
 uint32_t Noyau::epoch() const {
@@ -236,7 +285,7 @@ bool Noyau::enFond(void (*travail)()) {
     if (!g_fond) {
         g_fond = xQueueCreate(4, sizeof(travail));
         if (!g_fond) return false;
-        if (xTaskCreatePinnedToCore(tacheFond, "fond", 6144, nullptr, 1, nullptr, 0) != pdPASS) {
+        if (xTaskCreatePinnedToCore(tacheFond, "fond", production_ ? 3072 : 6144, nullptr, 1, nullptr, 0) != pdPASS) {
             vQueueDelete(g_fond);
             g_fond = nullptr;
             return false;

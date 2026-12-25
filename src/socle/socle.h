@@ -22,6 +22,8 @@ namespace socle {
 
 void demarrer(const Identite& id, const char* versionMin, const uint8_t* appGz, size_t appTaille);
 void boucle();
+// Passe en mode production ou en sort (noyau().production()) : le module redémarre. `qui` : pour le journal.
+void activerProduction(bool actif, const char* qui);
 // Ajoute une étape à la boucle (nom : texte constant) ; periodeMs = 0 : à chaque tour.
 void etape(const char* nom, std::function<void()> travail, uint32_t periodeMs = 0);
 // Nom affiché en haut de l'application (réglable ; par défaut Identite::titre).

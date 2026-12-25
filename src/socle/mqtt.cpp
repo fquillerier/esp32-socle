@@ -101,10 +101,11 @@ void Mqtt::demarrer() {
     demarrerTache();
 }
 
-// La tâche (10 Ko de pile, plus le tampon de 2 Ko) n'existe que si Home Assistant est configuré ; créée au réglage.
+// La tâche (10 Ko de pile, 8 en mode production, plus le tampon de 2 Ko) n'existe que si Home Assistant est configuré ;
+// créée au réglage.
 void Mqtt::demarrerTache() {
     if (tache_ || !actif_) return;
-    if (xTaskCreatePinnedToCore(tache, "mqtt", 10240, nullptr, 1, &tache_, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(tache, "mqtt", noyau().production() ? 8192 : 10240, nullptr, 1, &tache_, 0) != pdPASS) {
         tache_ = nullptr;
         noyau().journal('E', "MQTT : tâche impossible à démarrer");
     }
@@ -331,6 +332,7 @@ void Mqtt::tache(void*) {
             m.reconnecte_ = true;
             m.resabonner_ = true;
             m.connecte_ = true;
+            m.echangeMs_ = millis();
             noyau().journal('S', "MQTT connecté à %s:%u%s", hote.c_str(), port,
                             tunnel ? " (par le tunnel, certificat vérifié)"
                             : tls  ? " (chiffré)"
@@ -358,7 +360,8 @@ void Mqtt::tache(void*) {
             if (!client.publish(msg.sujet.c_str(), (const uint8_t*)msg.texte.data(), msg.texte.size(), msg.retenu)) {
                 std::lock_guard<std::mutex> l(g_verrou);
                 g_perdus++;
-            }
+            } else
+                m.echangeMs_ = millis();
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -395,6 +398,11 @@ void Mqtt::boucle() {
     }
 }
 
+std::string Mqtt::jsonEchange() const {
+    uint32_t a = echangeMs_;
+    return a ? std::to_string((millis() - a) / 1000) : "null";
+}
+
 std::string Mqtt::jsonEtat() const {
     return "{\"actif\":" + std::string(jsonBool(actif_)) + ",\"connecte\":" + jsonBool(connecte_) +
            ",\"hote\":" + jsonTexte(hote_.c_str()) + ",\"port\":" + std::to_string(port_) +
@@ -423,9 +431,15 @@ void Mqtt::routes() {
             std::lock_guard<std::mutex> l(g_verrou);
             lireReglages();
         }
+        reglages_++;
         relire_ = true;
         demarrerTache();
         noyau().journal('W', "Home Assistant (MQTT) %s", actif_ ? "réglé" : "désactivé");
+        // Sans Home Assistant, plus rien ne commanderait l'appareil.
+        if (!actif_ && noyau().productionReglee()) {
+            noyau().reglerProduction(false);
+            noyau().redemarrer("mode production quitté");
+        }
         w.ok();
     });
 }

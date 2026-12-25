@@ -18,7 +18,9 @@ namespace socle {
 
 static const size_t JOURNAL_LIGNES = 120;  // ~17 Ko ; 200 avant 0.18 (place rendue au reste)
 static const size_t JOURNAL_LONGUEUR = 120;
-static const uint32_t JOURNAL_MAGIE = 0x4A4C4F47UL;  // "JLOG"
+static const size_t JOURNAL_LIGNES_PRODUCTION = 40;  // mode production : le reste du tampon est rendu à la mémoire
+static const uint32_t JOURNAL_MAGIE = 0x4A4C4F47UL;  // "JLOG" : tampon entier
+static const uint32_t JOURNAL_MAGIE_PRODUCTION = 0x4A4C4F50UL;  // "JLOP" : seules les 40 premières cases servent
 
 struct LigneJournal {
     uint32_t seq;    // numéro de la ligne (0 : vide)
@@ -38,8 +40,9 @@ struct MemoireJournal {
 
 class Journal {
   public:
-    // Reprend le contenu de `m` s'il est valide (redémarrage), sinon l'efface.
-    void attacher(MemoireJournal* m);
+    // Reprend le contenu de `m` s'il est valide (redémarrage), sinon l'efface. `production` : n'utilise que les 40
+    // premières cases. D'un mode à l'autre, les lignes les plus récentes sont reprises.
+    void attacher(MemoireJournal* m, bool production = false);
     void numeroDemarrage(uint16_t n) { demarrage_ = n; }
     uint16_t numeroDemarrage() const { return demarrage_; }
 
@@ -64,7 +67,11 @@ class Journal {
     void restaurer(const LigneJournal* lignes, size_t n);
 
   private:
+    void vider();
+    LigneJournal& place(uint32_t seq) const { return m_->lignes[seq % cap_]; }
+
     MemoireJournal* m_ = nullptr;
+    size_t cap_ = JOURNAL_LIGNES;  // cases utilisées
     uint16_t demarrage_ = 0;
 };
 

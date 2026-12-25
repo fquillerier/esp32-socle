@@ -172,11 +172,13 @@ async function post(chemin, params, okMsg) {
 
 // ---------- connexion : sans session, l'accueil est en lecture seule ; toute action ou autre onglet la demande.
 SOCLE.connecte = true;
+// Accueil du moment : celui de l'appareil, ou la page réduite du mode production.
+function accueil() { return SOCLE.enProduction ? "prod" : "home"; }
 function verrouille() { return !SOCLE.demo ? !!(SOCLE.module && SOCLE.module.auth && !SOCLE.connecte) : !!(SOCLE._d && SOCLE._d.auth && !SOCLE._d.cx); }
 function majVerrou() {
   const v = verrouille();
   document.body.classList.toggle("verrou", v);
-  if (v && SOCLE.vue !== "home") show("home");
+  if (v && SOCLE.vue !== accueil()) show(accueil());
 }
 let CX_REPRISE = null;
 function connexion(reprise) {
@@ -241,6 +243,7 @@ $("theme").onclick = e => { const b = e.target.closest("button"); if (!b) return
 Object.assign(SOCLE.onglets, {maj: "plus", reseau: "plus", wifi: "plus", ha: "plus", secu: "plus", appli: "plus", module: "plus", journal: "plus"});
 function show(v) {
   if (!$("v-" + v)) v = "home";
+  if (SOCLE.enProduction && !["maj", "wifi", "ha"].includes(v)) v = "prod";
   SOCLE.vue = v;
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
   document.querySelectorAll(".tabs a").forEach(a => {
@@ -250,7 +253,7 @@ function show(v) {
   });
   scrollTo(0, 0);
   afficherModule();
-  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, journal: chargerJournal, module: chargerJournalMini, appli: chargerMeteo}[v];
+  const f = {maj: chargerMaj, reseau: chargerWifi, wifi: chargerWifi, ha: chargerMqtt, prod: chargerProduction, journal: chargerJournal, module: chargerJournalMini, appli: chargerMeteo}[v];
   if (f) f(true);
   if (SOCLE.surVue[v]) SOCLE.surVue[v]();
 }
@@ -277,6 +280,7 @@ async function chargerModule() {
     }
   }
   if (SOCLE.module && !SOCLE.demo) SOCLE.connecte = SOCLE.module.connecte !== false;
+  if (SOCLE.module) reglerProduction(SOCLE.module.production === true);
   majVerrou();
   afficherModule();
 }
@@ -298,6 +302,7 @@ function afficherModule() {
   if (SOCLE.vue === "wifi") dessinerWifi();
   const d = new Date(); $("clk").textContent = SOCLE.enLigne ? pad(d.getHours()) + ":" + pad(d.getMinutes()) : "--:--";
   if (!m) return;
+  afficherProduction(m);
   $("title").textContent = m.titre; document.title = m.titre;
   afficherMeteo(m.meteo);
   const u = m.maj || {}, nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
@@ -571,6 +576,55 @@ $("mq-ok").onclick = async () => {
   if (await post("/api/mqtt", {actif: $("mq-actif").checked ? 1 : 0, hote: h, port: +$("mq-port").value || 8883, tls: $("mq-tls").checked ? 1 : 0, util: $("mq-util").value.trim(), mdp: $("mq-mdp").value}, "Enregistré")) setTimeout(chargerMqtt, 3000);
 };
 
+// ---------- mode production (0.37) : proposé si l'appareil décrit, dans SOCLE.production, ce qui continue et ce qui
+// s'arrête : {texte, continue: [...], arrete: [...]}. Le module redémarre et ne garde que v-prod, v-ha, v-wifi et v-maj.
+function reglerProduction(oui) {
+  if (oui === !!SOCLE.enProduction) return;
+  SOCLE.enProduction = oui;
+  try { oui ? localStorage.setItem("production", 1) : localStorage.removeItem("production"); } catch (e) {}
+  document.body.classList.toggle("prod", oui);
+  show(accueil());
+}
+function afficherProduction(m) {
+  const P = SOCLE.production, q = m.mqtt || {}, w = m.wifi || {}, u = m.maj || {};
+  $("pr-carte").hidden = !P || m.production !== false || !q.actif;
+  if (!P) return;
+  const liste = L => L.map(x => "<li>" + esc(x) + "</li>").join("");
+  $("pr-oui").innerHTML = liste(P.continue); $("pr-non").innerHTML = liste(P.arrete);
+  $("pr-actif").checked = m.production === true;
+  $("pr-attente").hidden = true; $("pr-page").hidden = false;
+  if (!SOCLE.enProduction) return;
+  // Une coupure de moins d'une minute (redémarrage, reconnexion) n'est pas une panne.
+  const installe = !!u.etat && !String(u.etat).startsWith("erreur");
+  const depuis = q.echange == null ? m.uptime : q.echange, coupe = !q.connecte && depuis > 60 && !installe;
+  const d = new Date(Date.now() - depuis * 1000), heure = depuis > 86400 ? heureTxt(d / 1000) : pad(d.getHours()) + ":" + pad(d.getMinutes());
+  const etat = (id, texte, cl) => { $(id).textContent = texte; $(id).className = "cst " + cl; };
+  $("pr-texte").textContent = P.texte;
+  $("pr-mode").hidden = coupe; $("pr-coupe").hidden = !coupe;
+  $("pr-coupetxt").textContent = "Liaison coupée depuis " + heure + ". Le programme continue. Pour régler l'appareil d'ici, rouvrez l'application complète.";
+  etat("pr-ha", q.connecte ? "Connecté" : coupe ? "Coupé" : "Connexion…", q.connecte ? "ok" : coupe ? "warn" : "");
+  $("pr-vu").textContent = q.echange == null ? "aucun" : coupe ? heure : "il y a " + (depuis < 120 ? depuis + " s" : dureeTxt(depuis));
+  etat("pr-wifi", w.ssid ? "Connecté" : "Non connecté", w.ssid ? "ok" : "warn");
+  $("pr-ssid").textContent = w.ssid || "—";
+  $("pr-rssi").textContent = w.ssid ? w.rssi + " dBm, " + w.qualite : "—";
+  const nouv = u.derniere && cmpVersions(u.derniere, m.version) > 0;
+  etat("pr-maj", installe ? "En cours" : nouv ? u.derniere + " disponible" : "", nouv && !installe ? "warn" : "");
+  $("pr-ver").textContent = m.version;
+}
+async function chargerProduction() {
+  if (!SOCLE.module || verrouille()) return;
+  try { $("pr-hote").textContent = (await api("/api/mqtt")).hote || "—"; } catch (e) {}
+}
+async function changerProduction(oui) {
+  if (await post("/api/production", {actif: oui ? 1 : 0}, "Le module redémarre (environ 20 s)")) chargerModule();
+}
+$("pr-actif").onchange = e => {
+  e.target.checked = false;  // coché quand le module l'a confirmé
+  SOCLE.demander("Passer en mode production ?\nLe module redémarre. Les réglages se feront ensuite dans Home Assistant.", () => changerProduction(true));
+};
+document.querySelectorAll(".pr-quitter").forEach(b => b.onclick = () => SOCLE.demander("Quitter le mode production ?\nLe module redémarre et retrouve toutes ses pages.", () => changerProduction(false)));
+$("pr-journal").onclick = async () => { await JOURNAL.lire(); $("j-export").click(); };
+
 // ---------- météo extérieure (relevée par le module ; le téléphone ne fait que chercher la ville)
 const WX_ICONS = {
   sun: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
@@ -792,7 +846,13 @@ function copierTexte(t) {
 }
 SOCLE.copierTexte = copierTexte;
 $("j-copier").onclick = async () => { try { await copierTexte(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible : utilisez Exporter"); } };
-$("j-export").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([journalTexte()], {type: "text/plain"})); a.download = "journal-" + (SOCLE.module ? SOCLE.module.nom : "module") + ".txt"; a.click(); };
+// La mémoire en tête du fichier : en mode production, le journal ne garde plus ces mesures.
+$("j-export").onclick = () => {
+  const m = SOCLE.module, a = document.createElement("a"), ko = o => Math.round(o / 1024) + " Ko";
+  const tete = m ? "Version " + m.version + (SOCLE.enProduction ? ", mode production" : "") + ", en marche depuis " + dureeTxt(m.uptime) + ", mémoire " + ko(m.tas) + " (minimum " + ko(m.tas_min) + "), plus grand bloc " + ko(m.bloc) + "\n\n" : "";
+  a.href = URL.createObjectURL(new Blob([tete + journalTexte()], {type: "text/plain"}));
+  a.download = "journal-" + (m ? m.nom : "module") + ".txt"; a.click();
+};
 
 // ---------- démo (?demo) : un module fictif, pour voir l'application sans module
 function demoApi(chemin, opt) {
@@ -907,5 +967,7 @@ document.addEventListener("keydown", e => {
 // ---------- démarrage
 window.addEventListener("pageshow", e => { if (e.persisted) location.reload(); });  // retour arrière : page en mémoire
 appliquerTheme();
-chargerModule();
+$("pr-page").hidden = true;
+try { if (localStorage.getItem("production")) reglerProduction(true); } catch (e) {}  // pas d'accueil vide en attendant
+chargerModule().then(() => SOCLE.vue === "prod" && chargerProduction());
 setInterval(() => { chargerModule(); if (SOCLE.vue === "module") chargerJournalMini(); }, 10000);

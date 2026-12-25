@@ -397,6 +397,24 @@ int main() {
         CHECK(j3.dernier() == 252 && j3.ligne(223) != nullptr && j3.ligne(222) == nullptr, "restauration");
         j3.ajouter('S', "après", 0, 0);
         CHECK(j3.dernier() == 253, "la numérotation continue");
+        // Mode production : 40 lignes, le reste de la mémoire appartient à d'autres.
+        Journal p;
+        p.attacher(&m, true);
+        CHECK(p.dernier() == 253 && p.ligne(224) && !p.ligne(222), "passage en production : lignes reprises");
+        memset(&m.lignes[JOURNAL_LIGNES_PRODUCTION], 0x5A,
+               sizeof(m) - offsetof(MemoireJournal, lignes) - JOURNAL_LIGNES_PRODUCTION * sizeof(LigneJournal));
+        for (int i = 0; i < 100; i++) p.ajouter('W', "alerte", 0, i);
+        CHECK(((uint8_t*)&m)[sizeof(m) - 1] == 0x5A && m.lignes[JOURNAL_LIGNES_PRODUCTION].seq == 0x5A5A5A5AUL,
+              "rien n'est écrit au-delà des 40 cases");
+        CHECK(p.dernier() == 353 && p.ligne(314) && !p.ligne(313), "circulaire sur 40 lignes");
+        Journal p2;
+        p2.attacher(&m, true);
+        CHECK(p2.dernier() == 353 && p2.ligne(314), "redémarrage en production");
+        Journal c;
+        c.attacher(&m);
+        CHECK(c.dernier() == 353 && c.ligne(314) && !c.ligne(313), "retour au mode complet : lignes reprises");
+        for (int i = 0; i < 80; i++) c.ajouter('S', "x", 0, i);
+        CHECK(c.ligne(314) && strcmp(c.ligne(314)->texte, "alerte") == 0, "tampon entier de nouveau utilisé");
     }
 
     // Textes

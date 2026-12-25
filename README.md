@@ -20,6 +20,7 @@ socle fournit le reste, identique partout :
 | Météo | température extérieure lue par le téléphone chez Open-Meteo (comme le spa) ; le module ne garde que le lieu | ✅ 0.21 |
 | Sécurité | actions (POST) acceptées seulement depuis l'application (en-tête X-Socle, contre les pages piégées), versions signées (ECDSA P-256) vérifiées avant installation | ✅ 0.9 |
 | Surveillance | contrôle du réseau toutes les 15 min (connexion libre, ping de la box), redémarrage après 30 min sans réseau (repris du spa) | ✅ 0.9 |
+| Mode production | pour un appareil piloté par Home Assistant (`Identite::modeProduction`) : au redémarrage, `noyau().production()` ; l'appareil ne démarre ni ses pages ni ses fonctions de dépannage, l'application se réduit à Home Assistant, Wi-Fi et mise à jour, le journal aux erreurs et avertissements (40 lignes, mémoire rendue). Quitté après un plantage | ✅ 0.37 |
 | Sauvegarde | export et restauration des paramètres (fichier texte), sans historique, journal ni mots de passe | ✅ 0.9 |
 | Interface | style du spa, en-tête, menu Plus, pages communes, dépannage protégé (0000), outil d'assemblage | ✅ 0.6 |
 
