@@ -5,6 +5,7 @@
 // certificat : les données sont publiques, et les fichiers de mise à jour sont vérifiés par leur empreinte.
 
 #include <Arduino.h>
+#include <WiFiClientSecure.h>
 
 #include <string>
 
@@ -29,6 +30,16 @@ class JetonTls {
 
 // Plus petit bloc libre qui permet une connexion chiffrée (en dessous, l'essai échoue et morcelle la mémoire).
 static const uint32_t BLOC_TLS = 44 * 1024;
+
+// WiFiClientSecure (Arduino 2.0.17) remet son numéro de connexion à 0 après stop() : un second stop() fermait alors le
+// fichier n° 0 du module, par exemple l'historique des radiateurs.
+class ClientChiffre : public WiFiClientSecure {
+  public:
+    void stop() override {
+        WiFiClientSecure::stop();
+        sslclient->socket = -1;
+    }
+};
 
 // Lit une adresse http:// (simple, quelques Ko) ou https:// (chiffrée, ~45 Ko : GitHub). Le corps
 // de la réponse (4 Ko au plus) est lu dans un tampon fixe.

@@ -24,6 +24,7 @@ class FluxWs {
     int ouvrir(const std::string& hote) {
         reste_ = 0;
         nEntete_ = 0;
+        fermeture_ = 0;
         uint8_t cle[16];
         for (uint8_t& c : cle) c = (uint8_t)Outils::alea();
         std::string d = "GET /mqtt HTTP/1.1\r\nHost: " + hote +
@@ -61,6 +62,9 @@ class FluxWs {
         reste_--;
         return lien_.read();
     }
+
+    // Code donné par le serveur en fermant la liaison (RFC 6455, 7.4) ; 0 s'il n'en a pas donné.
+    uint16_t fermeture() const { return fermeture_; }
 
   private:
     enum : uint8_t { BINAIRE = 2, FERMETURE = 8, PING = 9, PONG = 10 };
@@ -116,6 +120,7 @@ class FluxWs {
             if (court > CONTROLE_MAX) return false;
             if (nEntete_ < 2u + court) return true;
             nEntete_ = 0;
+            if (type == FERMETURE && court >= 2) fermeture_ = (uint16_t)(entete_[2] << 8 | entete_[3]);
             if (type == PING) return trame(PONG, entete_ + 2, court);
             return type == PONG;
         }
@@ -148,6 +153,7 @@ class FluxWs {
     Lien& lien_;
     uint32_t reste_ = 0;  // octets de données à lire dans la trame en cours
     size_t nEntete_ = 0;
+    uint16_t fermeture_ = 0;
     uint8_t entete_[2 + CONTROLE_MAX];
     uint8_t tampon_[8 + MORCEAU];
 };

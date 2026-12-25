@@ -2,7 +2,6 @@
 
 #include <HTTPClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <freertos/semphr.h>
 
 #include <memory>
@@ -97,10 +96,10 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
     activite(service);
     // Le client chiffré n'est construit que pour une adresse https:// (avant 0.20, il l'était à chaque relevé
     // météo, dans la pile de 6 Ko de la tâche de fond).
-    WiFiClientSecure* securise = nullptr;
+    ClientChiffre* securise = nullptr;
     WiFiClient simple;
     if (tls) {
-        securise = new (std::nothrow) WiFiClientSecure();
+        securise = new (std::nothrow) ClientChiffre();
         if (!securise) {
             erreur = String(service) + " : mémoire insuffisante" + memoire();
             activite("");
@@ -109,7 +108,7 @@ bool lireHttps(const String& url, std::string& sortie, String& erreur, const cha
         securise->setInsecure();
         securise->setHandshakeTimeout(20);
     }
-    std::unique_ptr<WiFiClientSecure> libere(securise);
+    std::unique_ptr<ClientChiffre> libere(securise);
     WiFiClient& client = tls ? (WiFiClient&)*securise : simple;
     HTTPClient http;
     http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);

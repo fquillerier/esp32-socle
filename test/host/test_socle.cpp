@@ -142,6 +142,7 @@ static void testTunnel() {
         Ws ws(l);
         l.recu = f;
         CHECK(ws.lire() < 0 && !l.ouvert, "fermeture ou trame invalide : liaison fermée");
+        CHECK(ws.fermeture() == (f[0] == '\x88' ? 1000 : 0), "code de fermeture %u", ws.fermeture());
     }
 }
 

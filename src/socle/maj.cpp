@@ -2,7 +2,6 @@
 
 #include <HTTPClient.h>
 #include <Update.h>
-#include <WiFiClientSecure.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
@@ -120,7 +119,7 @@ void Maj::executer(void*) {
 
 // Ouvre le fichier à partir de l'octet `debut`. Les redirections de GitHub sont suivies ici : HTTPClient perdrait
 // l'en-tête Range en passant au serveur suivant.
-static int ouvrir(HTTPClient& http, WiFiClientSecure& client, const String& url, int debut) {
+static int ouvrir(HTTPClient& http, ClientChiffre& client, const String& url, int debut) {
     String adresse = url;
     int code = -1;
     for (int saut = 0; saut < 4; saut++) {
@@ -167,7 +166,7 @@ void Maj::telecharger(Maj& m) {
     // Mémoire libre à chaque étape, en une ligne à la fin : pour savoir ce qui la consomme.
     uint32_t memDepart = ESP.getFreeHeap(), memConnexion = 0, memBas = memDepart, minAvant = ESP.getMinFreeHeap();
     int pctBas = 0;
-    WiFiClientSecure client;
+    ClientChiffre client;
     client.setInsecure();  // pas de magasin de certificats : c'est l'empreinte SHA-256 qui garantit le fichier
     client.setTimeout(15);
     client.setHandshakeTimeout(20);

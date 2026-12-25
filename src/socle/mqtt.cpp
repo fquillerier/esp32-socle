@@ -2,7 +2,6 @@
 
 #include <PubSubClient.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <esp_system.h>
 
 #include <deque>
@@ -168,6 +167,14 @@ class ClientTunnel : public Client {
         return "le tunnel n'ouvre pas de liaison MQTT (" + String(code_) + ")";
     }
 
+    // Ce qui a coupé une liaison établie. `etat` : celui de PubSubClient.
+    String motifCoupure(int etat) const {
+        if (etat == MQTT_CONNECTION_TIMEOUT) return "le serveur ne répond plus";
+        if (ws_.fermeture()) return "fermée par le tunnel (code " + String(ws_.fermeture()) + ")";
+        if (lien_.erreur().length()) return lien_.erreur();
+        return "connexion interrompue";
+    }
+
     uint32_t tasChiffre = 0;  // mémoire libre, connexion chiffrée ouverte ; 0 si elle ne s'est pas ouverte
 
   private:
@@ -192,7 +199,7 @@ void Mqtt::echec(const String& e) {
 void Mqtt::tache(void*) {
     Mqtt& m = g_mqtt;
     WiFiClient simple;
-    WiFiClientSecure chiffre;
+    ClientChiffre chiffre;
     chiffre.setInsecure();  // serveur maison : chiffrement sans vérification du certificat (comme le spa)
     std::unique_ptr<ClientTunnel> tunnel;  // seulement si le serveur est derrière un tunnel
     PubSubClient client;
@@ -216,6 +223,9 @@ void Mqtt::tache(void*) {
         attenteMs = duree;
         m.echec(raison);
     };
+    auto coupure = [&](const String& motif) {
+        noyau().journal('W', "Home Assistant : liaison coupée, %s", motif.c_str());
+    };
     // Mémoire libre avant l'essai, une fois chiffré, et maintenant.
     auto mesures = [&](uint32_t avant) {
         noyau().journal('S', "MQTT : mémoire %u, chiffré %u, puis %u Ko (minimum %u, bloc %u), pile libre %u octets",
@@ -232,6 +242,7 @@ void Mqtt::tache(void*) {
             essaiMs = 0;
         }
         if (!m.actif_ || !reseau().connecte()) {
+            if (m.connecte_ && m.actif_) coupure("Wi-Fi perdu");
             fermer();
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
@@ -251,6 +262,9 @@ void Mqtt::tache(void*) {
             continue;
         }
         if (!client.connected()) {
+            if (m.connecte_)
+                coupure(tunnel ? tunnel->motifCoupure(client.state())
+                               : "liaison fermée (code " + String(client.state()) + ")");
             if (m.connecte_ || session) fermer();
             if (essaiMs && millis() - essaiMs < attenteMs) {
                 vTaskDelay(pdMS_TO_TICKS(200));
