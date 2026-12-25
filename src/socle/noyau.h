@@ -126,6 +126,7 @@ class Noyau {
     uint32_t journalSauve_ = 0, journalSauveMs_ = 0;
     bool erreurRecente_ = false;
     bool production_ = false, productionReglee_ = false;
+    bool alertesSeules_ = false;  // mode production : le journal ne garde plus que les lignes E et W
     bool surveille_ = false;  // boucle inscrite au chien de garde (au premier tour)
 };
 

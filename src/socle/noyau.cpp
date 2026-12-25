@@ -163,10 +163,11 @@ void Noyau::demarrer(const Identite& id) {
     esp_task_wdt_init(CHIEN_DE_GARDE_DEMARRAGE_S, true);
     esp_task_wdt_add(NULL);
 
-    // En mode production, un démarrage que personne n'a demandé doit rester visible (les lignes S n'y sont pas
-    // gardées).
-    journal(production_ && r != ESP_RST_SW ? 'W' : 'S', "Démarrage n°%u, cause : %s, %s %s", demarrage_, raison_,
-            id_.nom, id_.version);
+    // Toujours gardée : en mode production, le tri des lignes ne commence qu'après elle. Un démarrage que personne n'a
+    // demandé y est une alerte.
+    journal(production_ && r != ESP_RST_SW ? 'W' : 'S', "Démarrage n°%u, cause : %s, %s %s%s", demarrage_, raison_,
+            id_.nom, id_.version, production_ ? ", mode production" : "");
+    alertesSeules_ = production_;
     if (abandon) journal('E', "Mode production quitté après un plantage : retour au mode complet");
 }
 
@@ -220,7 +221,7 @@ void Noyau::journal(char type, const char* fmt, ...) {
     vsnprintf(texte, sizeof(texte), fmt, ap);
     va_end(ap);
     Serial.printf("[%c] %s\n", type, texte);
-    if (production_ && type != 'E' && type != 'W') return;
+    if (alertesSeules_ && type != 'E' && type != 'W') return;
     verrouJournal(true);
     journal_.ajouter(type, texte, epoch(), millis());
     if (type == 'E') erreurRecente_ = true;

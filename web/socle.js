@@ -623,7 +623,11 @@ $("pr-actif").onchange = e => {
   SOCLE.demander("Passer en mode production ?\nLe module redémarre. Les réglages se feront ensuite dans Home Assistant.", () => changerProduction(true));
 };
 document.querySelectorAll(".pr-quitter").forEach(b => b.onclick = () => SOCLE.demander("Quitter le mode production ?\nLe module redémarre et retrouve toutes ses pages.", () => changerProduction(false)));
-$("pr-journal").onclick = async () => { await JOURNAL.lire(); $("j-export").click(); };
+// Le fichier prouve que le module répond : pas de fichier sans réponse.
+$("pr-journal").onclick = async () => {
+  try { SOCLE.module = await api("/api/module"); } catch (e) { toast("Module injoignable : journal non téléchargé"); return; }
+  await JOURNAL.lire(); $("j-export").click();
+};
 
 // ---------- météo extérieure (relevée par le module ; le téléphone ne fait que chercher la ville)
 const WX_ICONS = {
@@ -846,10 +850,12 @@ function copierTexte(t) {
 }
 SOCLE.copierTexte = copierTexte;
 $("j-copier").onclick = async () => { try { await copierTexte(journalTexte()); toast("Journal copié"); } catch (e) { toast("Copie impossible : utilisez Exporter"); } };
-// La mémoire en tête du fichier : en mode production, le journal ne garde plus ces mesures.
+// État du module en tête du fichier : en mode production, le journal ne garde plus ces mesures.
 $("j-export").onclick = () => {
   const m = SOCLE.module, a = document.createElement("a"), ko = o => Math.round(o / 1024) + " Ko";
-  const tete = m ? "Version " + m.version + (SOCLE.enProduction ? ", mode production" : "") + ", en marche depuis " + dureeTxt(m.uptime) + ", mémoire " + ko(m.tas) + " (minimum " + ko(m.tas_min) + "), plus grand bloc " + ko(m.bloc) + "\n\n" : "";
+  const w = m && m.wifi || {}, q = m && m.mqtt || {};
+  const ha = !q.actif ? "désactivé" : (q.connecte ? "connecté" : "non connecté") + (q.echange == null ? "" : ", dernier échange à " + new Date(Date.now() - q.echange * 1000).toLocaleTimeString("fr-FR"));
+  const tete = m ? "Relevé le " + new Date().toLocaleString("fr-FR") + "\nVersion " + m.version + (SOCLE.enProduction ? ", mode production" : "") + ", en marche depuis " + dureeTxt(m.uptime) + ", mémoire " + ko(m.tas) + " (minimum " + ko(m.tas_min) + "), plus grand bloc " + ko(m.bloc) + "\nWi-Fi " + (w.ssid ? w.ssid + ", " + w.rssi + " dBm (" + w.qualite + ")" : "non connecté") + "\nHome Assistant " + ha + "\n\n" : "";
   a.href = URL.createObjectURL(new Blob([tete + journalTexte()], {type: "text/plain"}));
   a.download = "journal-" + (m ? m.nom : "module") + ".txt"; a.click();
 };
