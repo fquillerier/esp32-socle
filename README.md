@@ -60,12 +60,12 @@ python3 outils/assembler.py --socle web --appareil examples/minimal/web/appareil
 
 ## Versions signées
 
-Si l'appareil donne une clé publique (`Identite::clePublique`, PEM ECDSA P-256), la mise à jour en ligne exige
-dans le manifeste, pour chaque variante, `"sig"` : la signature DER, en hexadécimal, du fichier :
+Une seule clé pour tous les appareils : la clé publique est dans `src/socle/cle_publique.h` (ECDSA P-256). La mise à
+jour en ligne exige dans le manifeste, pour chaque variante, `"sig"` : la signature DER, en hexadécimal, du fichier :
 
 ```sh
 openssl dgst -sha256 -sign cle_privee.pem -out f.sig firmware.bin && xxd -p f.sig | tr -d '\n'
 ```
 
-La clé privée reste dans les secrets GitHub du dépôt de l'appareil ; l'envoi d'un fichier depuis l'application
+La clé privée reste dans les secrets GitHub du dépôt de chaque appareil ; l'envoi d'un fichier depuis l'application
 (protégé par le mot de passe) reste possible sans signature.

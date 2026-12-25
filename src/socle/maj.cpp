@@ -6,6 +6,7 @@
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 
+#include "cle_publique.h"
 #include "https.h"
 #include "json.h"
 #include "noyau.h"
@@ -29,19 +30,17 @@ static const char* const DERNIERE = "derniere";
 // bien. Un démarrage normal qui trouve encore INTERROMPUE suit donc un plantage ou une coupure de courant.
 static const char* const INTERROMPUE = "interrompue";
 
-// Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé de l'appareil.
+// Vérifie la signature ECDSA (DER, en hexadécimal) de l'empreinte SHA-256 du fichier avec la clé commune.
 // Renvoie "" si elle est bonne. Une vérification impossible (mémoire) refuse aussi le fichier, avec sa vraie cause.
 static String erreurSignature(const uint8_t empreinte[32], const String& sigHex) {
     const char* fausse = "signature absente ou fausse : ce fichier n'a pas été publié par le dépôt de l'appareil";
-    const char* cle = noyau().identite().clePublique;
-    if (!cle) return "";  // appareil sans clé : l'empreinte seule
     size_t n = sigHex.length() / 2;
     if (n < 8 || n > 80 || sigHex.length() % 2) return fausse;
     uint8_t sig[80];
     for (size_t i = 0; i < n; i++) sig[i] = (uint8_t)strtoul(sigHex.substring(2 * i, 2 * i + 2).c_str(), nullptr, 16);
     mbedtls_pk_context pk;
     mbedtls_pk_init(&pk);
-    int r = mbedtls_pk_parse_public_key(&pk, (const unsigned char*)cle, strlen(cle) + 1);
+    int r = mbedtls_pk_parse_public_key(&pk, (const unsigned char*)CLE_PUBLIQUE, sizeof(CLE_PUBLIQUE));
     if (r == 0) r = mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, empreinte, 32, sig, n);
     mbedtls_pk_free(&pk);
     if (r == 0) return "";
