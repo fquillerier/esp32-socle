@@ -26,6 +26,9 @@ Mqtt& mqtt() { return g_mqtt; }
 
 static const size_t FILE_MAX = 64;
 static const uint32_t REESSAI_MS = 15000UL;
+// Après la connexion au réseau, l'heure met quelques secondes à arriver : l'attendre sans avertir. Passé ce délai, le
+// module essaie quand même et l'avertissement « heure inconnue » est écrit.
+static const uint32_t ATTENTE_HEURE_MS = 120000UL;
 static const uint16_t PORT_WEB =
     443;  // chiffré sur ce port : le serveur est derrière un tunnel, MQTT passe en WebSocket
 
@@ -208,6 +211,7 @@ void Mqtt::tache(void*) {
     client.setBufferSize(2048);  // les configurations de découverte dépassent les 256 octets par défaut
     client.setCallback(recu);
     uint32_t essaiMs = 0, attenteMs = REESSAI_MS;  // dernier essai, et attente avant le suivant
+    uint32_t horsReseauMs = millis();              // dernier passage sans réseau (ou liaison désactivée)
     // Connexion chiffrée : le jeton des connexions chiffrées est gardé pendant TOUTE la session (elle occupe ~40 Ko
     // tant qu'elle est ouverte, ~15 Ko par le tunnel), pas seulement pendant la poignée de main. Avant 0.20, une
     // vérification de mise à jour pouvait ouvrir une 2e connexion chiffrée à côté de la session MQTT : mémoire épuisée.
@@ -245,6 +249,7 @@ void Mqtt::tache(void*) {
         if (!m.actif_ || !reseau().connecte()) {
             if (m.connecte_ && m.actif_) coupure("Wi-Fi perdu");
             fermer();
+            horsReseauMs = millis();
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
@@ -268,6 +273,11 @@ void Mqtt::tache(void*) {
                                : "liaison fermée (code " + String(client.state()) + ")");
             if (m.connecte_ || session) fermer();
             if (essaiMs && millis() - essaiMs < attenteMs) {
+                vTaskDelay(pdMS_TO_TICKS(200));
+                continue;
+            }
+            // Seul le tunnel vérifie un certificat, donc a besoin de l'heure.
+            if (m.tls_ && m.port_ == PORT_WEB && !noyau().epoch() && millis() - horsReseauMs < ATTENTE_HEURE_MS) {
                 vTaskDelay(pdMS_TO_TICKS(200));
                 continue;
             }

@@ -301,8 +301,9 @@ void Surveillance::boucle() {
                             g_refusActivite[0] ? g_refusActivite : "boucle principale");
             g_refusNombre = 0;
         }
-        // Nouveau plus bas de mémoire sous 80 Ko : noté avec ce que faisait le module (pour trouver le responsable).
-        static uint32_t plusBasNote = 80 * 1024;
+        // Nouveau plus bas de mémoire, sous 30 Ko seulement : noté avec ce que faisait le module (pour trouver le
+        // responsable). Au-dessus, le minimum se lit en tête du fichier du journal.
+        static uint32_t plusBasNote = 30 * 1024;
         uint32_t plusBas = memoireMin();
         if (plusBas < plusBasNote) {
             plusBasNote = plusBas > 4096 ? plusBas - 4096 : 0;
